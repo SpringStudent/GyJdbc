@@ -74,6 +74,17 @@ public class CSqlTest {
     }
 
     @Test(expected = GyjdbcException.class)
+    public void negativePageSizeWithFirstPageRejected() {
+        // currentPage < 1 时也不能让非法 pageSize 漏过，否则下游会拼出 LIMIT 0,-5
+        new Page(0, -5).getOffset();
+    }
+
+    @Test(expected = GyjdbcException.class)
+    public void zeroPageSizeWithFirstPageRejected() {
+        new Page(0, 0).getOffset();
+    }
+
+    @Test(expected = GyjdbcException.class)
     public void offsetOverflowRejected() {
         // (Integer.MAX_VALUE - 1) * 2 在 int 下溢出为负数，修复后应抛异常而非返回负偏移
         new Page(Integer.MAX_VALUE, 2).getOffset();
@@ -3384,12 +3395,62 @@ public class CSqlTest {
     }
 
     @Test
+    public void orWithWhereWithoutPrecedingWhereShouldThrowException() {
+        try {
+            new Criteria().or(Where.where("name").equal("test"));
+            fail("or(Where) without preceding where should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("must be following after \"where\""));
+        }
+    }
+
+    @Test
+    public void derivedTableJoinWithoutAliasShouldThrowException() {
+        try {
+            new SQL().select("*").from("t1")
+                    .leftJoin(new SQL().select("*").from("t2"));
+            fail("subquery join without alias should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("alias"));
+        }
+    }
+
+    @Test
+    public void derivedTableJoinWithAliasShouldBuildSql() {
+        SQL sql = new SQL().select("*").from("t1")
+                .leftJoin(new SQL().select("*").from("t2"), "t2", j -> j.on("t2.id", "t1.id"));
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertTrue(pair.getFirst().contains(") t2"));
+        assertTrue(pair.getFirst().contains("ON t2.id = t1.id"));
+    }
+
+    @Test
     public void orCriteriaWithoutPrecedingWhereShouldThrowException() {
         try {
             new Criteria().orCriteria(new Criteria().where("name", "test"));
             fail("orCriteria without preceding where should throw GyjdbcException");
         } catch (GyjdbcException expected) {
             assertTrue(expected.getMessage().contains("must be following after \"where\""));
+        }
+    }
+
+    @Test
+    public void nestedCriteriaWithSingleArgLimitShouldThrowException() {
+        try {
+            new Criteria().where("a", 1).andCriteria(new Criteria().where("b", 2).limit(5));
+            fail("nested criteria with limit(n) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("unsupport limit in nested criteria"));
+        }
+    }
+
+    @Test
+    public void nestedCriteriaWithTwoArgLimitShouldThrowException() {
+        try {
+            new Criteria().where("a", 1).orCriteria(new Criteria().where("b", 2).limit(0, 5));
+            fail("nested criteria with limit(offset,size) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("unsupport limit in nested criteria"));
         }
     }
 

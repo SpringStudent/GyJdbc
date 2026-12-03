@@ -487,6 +487,9 @@ public abstract class AbstractCriteria<S extends AbstractCriteria<S>> implements
     }
 
     public S or(Where where) {
+        if (CollectionUtils.isEmpty(this.whereParams)) {
+            throw new GyjdbcException("sql error,condition \"or\" must be following after \"where\"!");
+        }
         return criteria(where.getCriteria(), ConnectorType.WHERE_OR);
     }
 
@@ -599,7 +602,7 @@ public abstract class AbstractCriteria<S extends AbstractCriteria<S>> implements
         if (criteria.getHaving() != null) {
             throw new GyjdbcException("unsupport having in nested criteria");
         }
-        if (criteria.getOffset() >= 0) {
+        if (criteria.getOffset() >= 0 || criteria.getSize() > 0) {
             throw new GyjdbcException("unsupport limit in nested criteria");
         }
         //如果子查询中的子查询条件为空直接返回

@@ -21,11 +21,24 @@ public class Joins {
 
     private JoinType joinType;
 
+    /**
+     * 是否为子查询派生表（with(SQL) 构造），派生表必须有别名
+     */
+    private boolean derivedTable;
+
+    /**
+     * 是否已通过 as(alias) 追加别名
+     */
+    private boolean hasAlias;
+
     public abstract class BaseJoin {
 
         public void setJoinType(JoinType joinType) {
             if (joinType == JoinType.NatureJoin && hasOnCondition) {
                 throw new GyjdbcException(COMMA_JOIN_ON_ERROR);
+            }
+            if (derivedTable && !hasAlias) {
+                throw new GyjdbcException(DERIVED_TABLE_ALIAS_ERROR);
             }
             Joins.this.joinType = joinType;
             String joinTypeSql = joinType == JoinType.NatureJoin ? joinType.getType() : " " + joinType.getType();
@@ -49,6 +62,7 @@ public class Joins {
         public As as(String aliasName) {
             if (!StringUtils.isEmpty(aliasName)) {
                 joinSql.append(" ").append(aliasName);
+                hasAlias = true;
             }
             return getAs();
         }
@@ -149,6 +163,12 @@ public class Joins {
             "comma join (natureJoin) cannot carry ON conditions, use innerJoin or crossJoin instead";
 
     /**
+     * 子查询派生表连接缺少别名时的错误提示
+     */
+    private static final String DERIVED_TABLE_ALIAS_ERROR =
+            "derived table (subquery) join must have an alias, use join(...).as(\"x\") or the overload with an alias parameter";
+
+    /**
      * 校验当前连接类型允许 ON 条件。
      */
     private void assertOnAllowed() {
@@ -184,6 +204,11 @@ public class Joins {
     public With with(SQL sql) {
         Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
         joinSql.append("%s ").append("(").append(pair.getFirst()).append(")");
+        this.derivedTable = true;
+        // asTable 已在子查询内提供派生表别名，无需再走 join 层的 as() 追加
+        if (StringUtils.isNotEmpty(sql.getAsTable())) {
+            this.hasAlias = true;
+        }
         CriteriaProxy criteriaProxy = new CriteriaProxy();
         criteriaProxy.setWhereParamsIndex(-1);
         criteriaProxy.setParams(pair.getSecond());
