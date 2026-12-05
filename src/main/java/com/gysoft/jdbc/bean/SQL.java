@@ -412,8 +412,7 @@ public class SQL extends AbstractCriteria<SQL> {
     }
 
     public SQL leftJoin(Joins.On on) {
-        on.setJoinType(JoinType.LeftJoin);
-        return join(on);
+        return join(on, JoinType.LeftJoin);
     }
 
     public SQL leftJoin(Object table, Consumer<Joins.On> joinConsumer) {
@@ -425,8 +424,7 @@ public class SQL extends AbstractCriteria<SQL> {
     }
 
     public SQL rightJoin(Joins.On on) {
-        on.setJoinType(JoinType.RightJoin);
-        return join(on);
+        return join(on, JoinType.RightJoin);
     }
 
     public SQL rightJoin(Object table, String alias, Consumer<Joins.On> joinConsumer) {
@@ -438,8 +436,7 @@ public class SQL extends AbstractCriteria<SQL> {
     }
 
     public SQL innerJoin(Joins.On on) {
-        on.setJoinType(JoinType.InnerJoin);
-        return join(on);
+        return join(on, JoinType.InnerJoin);
     }
 
     public SQL innerJoin(Object table, String alias, Consumer<Joins.On> joinConsumer) {
@@ -451,9 +448,7 @@ public class SQL extends AbstractCriteria<SQL> {
     }
 
     public SQL crossJoin(Joins.BaseJoin as) {
-        as.setJoinType(JoinType.CrossJoin);
-        joins.add(as);
-        return this;
+        return join(as, JoinType.CrossJoin);
     }
 
     public SQL crossJoin(Object table, String aliasName) {
@@ -465,9 +460,7 @@ public class SQL extends AbstractCriteria<SQL> {
     }
 
     public SQL natureJoin(Joins.BaseJoin as) {
-        as.setJoinType(JoinType.NatureJoin);
-        joins.add(as);
-        return this;
+        return join(as, JoinType.NatureJoin);
     }
 
 
@@ -479,16 +472,19 @@ public class SQL extends AbstractCriteria<SQL> {
         return join(table, null, joinConsumer, JoinType.NatureJoin);
     }
 
-    private SQL join(Joins.On join) {
-        joins.add(join);
+    private SQL join(Joins.BaseJoin join, JoinType joinType) {
+        Joins.BaseJoin copy = join.copy();
+        copy.setJoinType(joinType);
+        joins.add(copy);
         return this;
     }
 
     public SQL join(Object table, String alias, Consumer<Joins.On> joinConsumer, JoinType joinType) {
         Joins.As as = Joins.joinWith(table).as(alias);
         as.setJoinType(joinType);
-        joinConsumer.accept(as.on());
-        joins.add(as);
+        Joins.On on = as.on();
+        joinConsumer.accept(on);
+        joins.add(on);
         return this;
     }
 

@@ -510,47 +510,14 @@ public class SqlMakeTools {
         for (int i = 0; i < subSqls.size(); i++) {
             //单个sql对象对应的sql和参数组装
             SQL subSql = subSqls.get(i);
-            Pair<String, Object[]> pair = doSql(subSql);
-            SQLTree cTree = new SQLTree(pair.getFirst(), pair.getSecond(), new ArrayList<>(), UUID.randomUUID().toString().replace("-", ""), subSql.getUnionType(), subSql.getAsTable(), subSql.getFromAsTable());
-            if (SQL_SELECT.equals(subSql.getSqlType())) {
-                Pair<Integer, Integer> metadata = getFromMetadata(subSql);
-                cTree.setFromIndex(metadata.getFirst());
-                cTree.setParamsBeforeFrom(metadata.getSecond());
-            }
+            SQLTree cTree = new SQLTree(null, null, new ArrayList<>(), UUID.randomUUID().toString().replace("-", ""), subSql.getUnionType(), subSql.getAsTable(), subSql.getFromAsTable());
+            Pair<String, Object[]> pair = doSql(subSql, cTree);
+            cTree.setSql(pair.getFirst());
+            cTree.setParams(pair.getSecond());
             //加入子查询列表
             sqlTree.getChilds().add(cTree);
             buildSQLTree(subSql, cTree);
         }
-    }
-
-    /**
-     * 获取sql的from下表位置和from之前的参数下标
-     *
-     * @param sqlObj sql对象的封装
-     * @author 周宁
-     * @version 1.0
-     */
-    private static Pair<Integer, Integer> getFromMetadata(SQL sqlObj) {
-        int selectLength = sqlObj.isDistinctSelect() ? "SELECT DISTINCT ".length() : "SELECT ".length();
-        int paramsBeforeFrom = 0;
-        if (CollectionUtils.isNotEmpty(sqlObj.getSelectFields())) {
-            for (Object field : sqlObj.getSelectFields()) {
-                if (field instanceof ValueReference) {
-                    selectLength += "?, ".length();
-                    paramsBeforeFrom++;
-                } else if (field instanceof SQL) {
-                    Pair<String, Object[]> pair = useSql((SQL) field);
-                    selectLength += pair.getFirst().length() + (pair.getFirst().startsWith("(") ? 0 : 2) + 2;
-                    paramsBeforeFrom += pair.getSecond().length;
-                } else if (field instanceof FuncExpr) {
-                    selectLength += ((FuncExpr) field).getSql().length() + 2;
-                } else {
-                    selectLength += field.toString().length() + 2;
-                }
-            }
-            selectLength -= 2;
-        }
-        return new Pair<>(selectLength + 1, paramsBeforeFrom);
     }
 
     /**
@@ -562,6 +529,10 @@ public class SqlMakeTools {
      * @version 1.0
      */
     private static Pair<String, Object[]> doSql(SQL sqlObj) {
+        return doSql(sqlObj, null);
+    }
+
+    private static Pair<String, Object[]> doSql(SQL sqlObj, SQLTree sqlTree) {
         //先拼接基础查询
         Pair<String, Object[]> pair;
         List<Object> params = new ArrayList<>();
@@ -597,6 +568,11 @@ public class SqlMakeTools {
             sql.setLength(sql.length() - 2);
             // 存在 FROM 来源(表名或 from 子查询)才拼接 FROM,支持 SELECT 1 这类无表查询(MySQL 合法语法)
             if (StringUtils.isNotEmpty(sqlObj.getTbName()) || CollectionUtils.isNotEmpty(sqlObj.getSubSqls())) {
+                if (sqlTree != null) {
+                    // 记录实际渲染位置和参数数量，避免再次递归渲染 SELECT 子查询。
+                    sqlTree.setFromIndex(sql.length() + 1);
+                    sqlTree.setParamsBeforeFrom(params.size());
+                }
                 sql.append(" FROM ");
                 if (StringUtils.isNotEmpty(sqlObj.getTbName())) {
                     sql.append(sqlObj.getTbName());
@@ -784,6 +760,8 @@ public class SqlMakeTools {
                 if (p.getSecond() instanceof FieldReference) {
                     FieldReference fieldReference = (FieldReference) p.getSecond();
                     sql.append(p.getFirst() + " = " + fieldReference.getField() + ", ");
+                } else if (p.getSecond() instanceof FuncExpr) {
+                    sql.append(p.getFirst() + " = " + ((FuncExpr) p.getSecond()).getSql() + ", ");
                 } else if (p.getSecond() instanceof SQL) {
                     Pair<String, Object[]> updatePair = useSql((SQL) p.getSecond());
                     sql.append(p.getFirst() + " = (" + updatePair.getFirst() + "), ");

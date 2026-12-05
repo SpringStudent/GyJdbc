@@ -559,6 +559,19 @@ public class EntityDaoImplIT extends AbstractJdbcIT {
         assertNotNull(memberDao.queryOne(1));
     }
 
+    @Test
+    public void updateWithSqlShouldExecuteNestedFunctionsInSet() {
+        memberDao.save(newMember(1, "  alice  ", 20));
+        memberDao.save(newMember(2, "bob", 30));
+        SQL sql = new SQL().update(MemberEntity.class)
+                .set("name", FuncBuilder.upper(FuncBuilder.trim("name")))
+                .set("age", 21).where("id", 1);
+        assertEquals(1, memberDao.updateWithSql(sql));
+        assertEquals("ALICE", memberDao.queryOne(1).getName());
+        assertEquals(Integer.valueOf(21), memberDao.queryOne(1).getAge());
+        assertEquals("bob", memberDao.queryOne(2).getName());
+    }
+
     // ==================== SQL 入参方法 — Insert 类 ====================
 
     @Test
@@ -920,6 +933,48 @@ public class EntityDaoImplIT extends AbstractJdbcIT {
         assertEquals("O002", rows.get(1).get("orderno"));
         assertNull("孤儿订单无对应会员 name 应为 NULL", rows.get(2).get("name"));
         assertEquals("O999", rows.get(2).get("orderno"));
+    }
+
+    @Test
+    public void reusedJoinShouldExecuteIndependentQueries() {
+        memberDao.save(newMember(1, "alice", 20));
+        memberDao.save(newMember(2, "bob", 30));
+        orderDao.save(newOrder(1, 1, "O001", "100.00", "PAID"));
+        Joins.On common = Joins.joinWith(OrderEntity.class).as("o")
+                .on("m.id", "o.memberId").and("o.status", "PAID");
+        SQL inner = new SQL().select("m.id").from(MemberEntity.class, "m").innerJoin(common);
+        SQL left = new SQL().select("m.id").from(MemberEntity.class, "m").leftJoin(common);
+        assertEquals(1, memberDao.queryMapsWithSql(inner).size());
+        assertEquals(2, memberDao.queryMapsWithSql(left).size());
+        assertEquals(1, memberDao.queryMapsWithSql(inner).size());
+    }
+
+    @Test
+    public void joinShouldExecuteConditionsBeforeAndAfterCallbackFieldEquality() {
+        memberDao.save(newMember(1, "alice", 20));
+        memberDao.save(newMember(2, "bob", 30));
+        orderDao.save(newOrder(1, 1, "O001", "100.00", "PAID"));
+        orderDao.save(newOrder(2, 2, "O002", "200.00", "CANCELLED"));
+        SQL sql = new SQL().select("m.id").from(MemberEntity.class, "m")
+                .innerJoin(OrderEntity.class, "o", on -> on.and("o.status", "PAID").on("m.id", "o.memberId"))
+                .on("o.amount", ">", new BigDecimal("50.00"));
+        List<Map<String, Object>> rows = memberDao.queryMapsWithSql(sql);
+        assertEquals(1, rows.size());
+        assertEquals(1, ((Number) rows.get(0).get("id")).intValue());
+    }
+
+    @Test
+    public void nestedScalarSubqueryShouldExecuteWithParentAndChildParameters() {
+        memberDao.save(newMember(1, "alice", 20));
+        SQL scalar = new SQL().select(ValueReference.newValueRef("nested")).where("1", 1);
+        for (int i = 0; i < 8; i++) {
+            scalar = new SQL().select(scalar);
+        }
+        SQL sql = new SQL().select(ValueReference.newValueRef("outer"), scalar, "id")
+                .from(MemberEntity.class).where("id", 1);
+        List<Map<String, Object>> rows = memberDao.queryMapsWithSql(sql);
+        assertEquals(1, rows.size());
+        assertArrayEquals(new Object[]{"outer", "nested", 1}, rows.get(0).values().toArray());
     }
 
     // ==================== andCriteria / orCriteria 嵌套条件 ====================

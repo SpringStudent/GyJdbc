@@ -40,13 +40,42 @@ public class Joins {
             if (derivedTable && !hasAlias) {
                 throw new GyjdbcException(DERIVED_TABLE_ALIAS_ERROR);
             }
-            Joins.this.joinType = joinType;
             String joinTypeSql = joinType == JoinType.NatureJoin ? joinType.getType() : " " + joinType.getType();
             if (joinSql.indexOf("%s") == 0) {
                 joinSql.replace(0, "%s".length(), joinTypeSql);
+            } else if (Joins.this.joinType != null) {
+                int prefixLength = Joins.this.joinType.getType().length()
+                        + (Joins.this.joinType == JoinType.NatureJoin ? 0 : 1);
+                joinSql.replace(0, prefixLength, joinTypeSql);
             } else {
                 joinSql.insert(0, joinTypeSql);
             }
+            Joins.this.joinType = joinType;
+        }
+
+        /** 每条 SQL 保存独立的连接状态，后续追加条件不影响其他查询。 */
+        BaseJoin copy() {
+            Joins copy = new Joins();
+            copy.joinSql = new StringBuilder(joinSql);
+            copy.hasOnCondition = hasOnCondition;
+            copy.joinType = joinType;
+            copy.derivedTable = derivedTable;
+            copy.hasAlias = hasAlias;
+            for (CriteriaProxy proxy : criteriaProxys) {
+                CriteriaProxy copiedProxy = new CriteriaProxy();
+                copiedProxy.setWhereParamsIndex(proxy.getWhereParamsIndex());
+                copiedProxy.setConnectorType(proxy.getConnectorType());
+                copiedProxy.setSql(proxy.getSql() == null ? null : new StringBuilder(proxy.getSql()));
+                copiedProxy.setParams(proxy.getParams() == null ? null : proxy.getParams().clone());
+                copy.criteriaProxys.add(copiedProxy);
+            }
+            if (this instanceof With) {
+                return copy.getWith();
+            }
+            if (this instanceof As) {
+                return copy.getAs();
+            }
+            return copy.getOn();
         }
 
         public StringBuilder getJoinSql() {
@@ -112,18 +141,12 @@ public class Joins {
 
         public On and(String key, String opt, Object value) {
             assertOnAllowed();
-            CriteriaProxy criteriaProxy = new CriteriaProxy();
             Pair<String, Object[]> pair = SqlMakeTools.doCriteria(new Criteria().where(key, opt, value), new StringBuilder());
             String criteriaSql = pair.getFirst().trim();
             if (criteriaSql.startsWith("WHERE ")) {
                 criteriaSql = criteriaSql.substring("WHERE ".length());
             }
-            criteriaProxy.setSql(new StringBuilder(criteriaSql));
-            criteriaProxy.setParams(pair.getSecond());
-            criteriaProxy.setConnectorType(hasOnCondition ? ConnectorType.JOIN_AND : ConnectorType.JOIN_ON);
-            criteriaProxy.setWhereParamsIndex(-1);
-            criteriaProxys.add(criteriaProxy);
-            hasOnCondition = true;
+            appendCondition(criteriaSql, pair.getSecond());
             return this;
         }
 
@@ -235,10 +258,16 @@ public class Joins {
 
     private void appendOn(String field, String field2) {
         assertOnAllowed();
-        joinSql.append(hasOnCondition ? " AND " : " ON ")
-                .append(field)
-                .append(" = ")
-                .append(field2);
+        appendCondition(field + " = " + field2, new Object[]{});
+    }
+
+    private void appendCondition(String sql, Object[] params) {
+        CriteriaProxy proxy = new CriteriaProxy();
+        proxy.setSql(new StringBuilder(sql));
+        proxy.setParams(params);
+        proxy.setConnectorType(hasOnCondition ? ConnectorType.JOIN_AND : ConnectorType.JOIN_ON);
+        proxy.setWhereParamsIndex(-1);
+        criteriaProxys.add(proxy);
         hasOnCondition = true;
     }
 }

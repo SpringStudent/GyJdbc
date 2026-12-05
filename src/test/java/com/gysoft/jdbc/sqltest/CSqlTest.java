@@ -37,6 +37,7 @@ import java.time.OffsetDateTime;
 import java.time.OffsetTime;
 import java.time.ZonedDateTime;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
@@ -5273,6 +5274,116 @@ public class CSqlTest {
                 .and(Where.where("b").equal(2).orExists(new SQL().select("1").from("s")));
         Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
         assertTrue(pair.getFirst(), pair.getFirst().contains("OR EXISTS ("));
+    }
+
+    @Test
+    public void reusedJoinShouldKeepQueryTypesAndConditionsIndependent() {
+        Joins.On common = Joins.joinWith("b").as("bb").on("a.id", "bb.id").and("bb.active", true);
+        common.setJoinType(JoinType.LeftJoin);
+        common.setJoinType(JoinType.LeftJoin);
+        SQL first = new SQL().select("a.id").from("a").innerJoin(common).on("bb.flag", "=", 1);
+        SQL second = new SQL().select("a.id").from("a").leftJoin(common).on("bb.flag", "=", 2);
+        SQL third = new SQL().select("a.id").from("a").innerJoin(common);
+        SQL fourth = new SQL().select("a.id").from("a").rightJoin(common);
+        common.and("bb.later", 3);
+
+        Pair<String, Object[]> firstPair = SqlMakeTools.useSql(first);
+        assertEquals("SELECT a.id FROM a INNER JOIN b bb ON a.id = bb.id AND bb.active = ? AND bb.flag = ?", firstPair.getFirst());
+        assertArrayEquals(new Object[]{true, 1}, firstPair.getSecond());
+        Pair<String, Object[]> secondPair = SqlMakeTools.useSql(second);
+        assertEquals("SELECT a.id FROM a LEFT JOIN b bb ON a.id = bb.id AND bb.active = ? AND bb.flag = ?", secondPair.getFirst());
+        assertArrayEquals(new Object[]{true, 2}, secondPair.getSecond());
+        assertEquals("SELECT a.id FROM a INNER JOIN b bb ON a.id = bb.id AND bb.active = ?", SqlMakeTools.useSql(third).getFirst());
+        assertEquals("SELECT a.id FROM a RIGHT JOIN b bb ON a.id = bb.id AND bb.active = ?", SqlMakeTools.useSql(fourth).getFirst());
+    }
+
+    @Test
+    public void reusedBaseJoinShouldKeepCommaAndCrossJoinIndependent() {
+        for (Joins.BaseJoin common : new Joins.BaseJoin[]{Joins.joinWith("b"), Joins.joinWith("b").as("bb")}) {
+            String table = common instanceof Joins.As ? "b bb" : "b";
+            SQL comma = new SQL().select("a.id").from("a").natureJoin(common);
+            SQL cross = new SQL().select("a.id").from("a").crossJoin(common).on("a.id", "b.id");
+            assertEquals("SELECT a.id FROM a, " + table, SqlMakeTools.useSql(comma).getFirst());
+            assertEquals("SELECT a.id FROM a CROSS JOIN " + table + " ON a.id = b.id", SqlMakeTools.useSql(cross).getFirst());
+        }
+    }
+
+    @Test
+    public void joinConditionsShouldPreserveMixedCallAndParameterOrder() {
+        SQL child = new SQL().select("id", "active").from("b").where("kind", "child");
+        SQL sql = new SQL().select(ValueReference.newValueRef("select"), "a.id").from("a")
+                .innerJoin(child, "bb", on -> on.and("bb.active", true).on("a.id", "bb.id")
+                        .and("bb.id", ">", 10).on("a.active", "bb.active"))
+                .where("a.name", "parent");
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals("SELECT ?, a.id FROM a INNER JOIN (SELECT id, active FROM b WHERE kind = ?) bb"
+                + " ON bb.active = ? AND a.id = bb.id AND bb.id > ? AND a.active = bb.active WHERE a.name = ?", pair.getFirst());
+        assertArrayEquals(new Object[]{"select", "child", true, 10, "parent"}, pair.getSecond());
+    }
+
+    @Test
+    public void joinCallbackShouldAllowFollowingValueConditions() {
+        for (boolean withFieldCondition : new boolean[]{false, true}) {
+            SQL sql = new SQL().select("a.id").from("a")
+                    .innerJoin("b", "bb", on -> {
+                        if (withFieldCondition) {
+                            on.on("a.id", "bb.id");
+                        }
+                    }).on("bb.flag", "=", 1);
+            Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+            assertEquals("SELECT a.id FROM a INNER JOIN b bb ON "
+                    + (withFieldCondition ? "a.id = bb.id AND " : "") + "bb.flag = ?", pair.getFirst());
+            assertArrayEquals(new Object[]{1}, pair.getSecond());
+        }
+    }
+
+    @Test
+    public void updateShouldRenderFunctionsAlongsideBoundValuesAndSubqueries() {
+        SQL sql = new SQL().update("a")
+                .set("name", upper(trim("name")))
+                .set("flag", true)
+                .set("age", new SQL().select("MAX(age)").from("b").where("active", true))
+                .set("score", FieldReference.newFieldRef("age"))
+                .set("note", null).where("id", 7);
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals("UPDATE a SET name = UPPER(TRIM(name)), flag = ?, age = (SELECT MAX(age) FROM b WHERE active = ?), score = age, note = ? WHERE id = ?", pair.getFirst());
+        assertArrayEquals(new Object[]{true, true, null, 7}, pair.getSecond());
+    }
+
+    @Test
+    public void nestedScalarSubqueryShouldRenderItsLeafOnce() {
+        AtomicInteger renderCount = new AtomicInteger();
+        Object expression = new Object() {
+            @Override
+            public String toString() {
+                renderCount.incrementAndGet();
+                return "1";
+            }
+        };
+        SQL sql = new SQL().select(expression);
+        String expected = "SELECT 1";
+        for (int i = 0; i < 14; i++) {
+            sql = new SQL().select(sql);
+            expected = "SELECT (" + expected + ")";
+        }
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals(expected, pair.getFirst());
+        assertEquals("叶子表达式应只在实际生成 SQL 时渲染一次", 1, renderCount.get());
+        assertArrayEquals(new Object[]{}, pair.getSecond());
+    }
+
+    @Test
+    public void nestedSelectShouldRenderFreshValuesOnEachCall() {
+        ValueReference value = ValueReference.newValueRef("before");
+        SQL scalar = new SQL().select(value).where("1", 1);
+        SQL child = new SQL().select("id").from("b").where("active", true).asTable("bb");
+        SQL sql = new SQL().select(scalar, "bb.id").from(child).where("bb.id", 7);
+        assertArrayEquals(new Object[]{"before", 1, true, 7}, SqlMakeTools.useSql(sql).getSecond());
+        value.setValue("after");
+        child.where("kind", "new");
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals("SELECT (SELECT ? WHERE 1 = ?), bb.id FROM( (SELECT id FROM b WHERE active = ? AND kind = ?) bb)  WHERE bb.id = ?", pair.getFirst());
+        assertArrayEquals(new Object[]{"after", 1, true, "new", 7}, pair.getSecond());
     }
 
     // ───────────────── getSqlType 类型映射 ─────────────────
