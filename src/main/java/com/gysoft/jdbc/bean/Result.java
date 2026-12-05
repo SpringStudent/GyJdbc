@@ -2,6 +2,7 @@ package com.gysoft.jdbc.bean;
 
 import org.springframework.dao.support.DataAccessUtils;
 import com.gysoft.jdbc.tools.MixUtils;
+import com.gysoft.jdbc.tools.SqlMakeTools;
 import org.springframework.jdbc.core.ColumnMapRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -60,12 +61,11 @@ public class Result<E> {
             throw new GyjdbcException("pageQuery does not support limit in SQL, use Page to control paging");
         }
         //数据查询不包派生表:MySQL 合并派生表时会丢弃其中无 LIMIT 的 ORDER BY,导致翻页顺序不稳定
-        String pageSql = sql + " LIMIT ?,?";
+        Pair<String, String> pageSql = SqlMakeTools.makePageSql(sql);
         Object[] pageParams = MixUtils.appendParams(params, page.getOffset(), page.getPageSize());
-        List<E> paged = jdbcTemplate.query(pageSql, pageParams, EntityRowMapper.newRowMapper(type));
+        List<E> paged = jdbcTemplate.query(pageSql.getFirst(), pageParams, EntityRowMapper.newRowMapper(type));
         //独立统计总数,避免FOUND_ROWS()依赖同一连接在连接池/并发下取到错误计数
-        String countSql = "SELECT COUNT(*) FROM (" + sql + ") temp";
-        Integer count = jdbcTemplate.queryForObject(countSql, params, Integer.class);
+        Integer count = jdbcTemplate.queryForObject(pageSql.getSecond(), params, Integer.class);
         return new PageResult(paged, count == null ? 0 : count);
     }
 }

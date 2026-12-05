@@ -8,17 +8,20 @@ import com.gysoft.jdbc.entity.MemberEntity;
 import com.gysoft.jdbc.entity.OrderEntity;
 import com.gysoft.jdbc.entity.PkMappedEntity;
 import com.gysoft.jdbc.entity.PrimitiveFieldEntity;
+import com.gysoft.jdbc.tools.SqlMakeTools;
 import org.junit.Assert;
 import org.junit.Test;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.cglib.proxy.Enhancer;
 import org.springframework.cglib.proxy.MethodInterceptor;
 import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -1433,6 +1436,192 @@ public class EntityDaoImplIT extends AbstractJdbcIT {
         assertEquals(5, page2.getTotal().intValue());
         assertEquals(Integer.valueOf(13), page2.getList().get(0).getAge());
         assertEquals(Integer.valueOf(12), page2.getList().get(1).getAge());
+    }
+
+    // ───────────────── 锁查询分页 ─────────────────
+
+    @Test
+    public void daoPageQueryWithForUpdateReturnsCorrectPageAndTotal() {
+        assertForUpdatePage(false);
+    }
+
+    @Test
+    public void resultPageQueryWithForUpdateReturnsCorrectPageAndTotal() {
+        assertForUpdatePage(true);
+    }
+
+    private void assertForUpdatePage(boolean throughResult) {
+        for (int i = 1; i <= 5; i++) {
+            memberDao.save(newMember(i, "member" + i, 20 + i));
+        }
+        SQL sql = new SQL().select("*").from(MemberEntity.class)
+                .gt("id", 1).orderBy(Sort.asc("id")).forUpdate();
+        PageResult<MemberEntity> result = throughResult
+                ? memberDao.queryWithSql(MemberEntity.class, sql).pageQuery(new Page(2, 2))
+                : memberDao.pageQueryWithSql(new Page(2, 2), MemberEntity.class, sql);
+        assertEquals(Integer.valueOf(4), result.getTotal());
+        assertEquals(2, result.getList().size());
+        assertEquals(Integer.valueOf(4), result.getList().get(0).getId());
+        assertEquals(Integer.valueOf(5), result.getList().get(1).getId());
+        assertEquals("SELECT * FROM tb_member WHERE id > ? ORDER BY id ASC FOR UPDATE",
+                SqlMakeTools.useSql(sql).getFirst());
+    }
+
+    @Test
+    public void pagingOnlyMovesTheOuterLockClause() {
+        String nested = "SELECT * FROM (SELECT * FROM tb_member WHERE name = ? FOR UPDATE) m WHERE active = ?";
+        Pair<String, String> pageSql = SqlMakeTools.makePageSql(nested + " FOR UPDATE");
+        assertEquals(nested + " LIMIT ?,? FOR UPDATE", pageSql.getFirst());
+        assertEquals("SELECT COUNT(*) FROM (" + nested + ") temp", pageSql.getSecond());
+
+        String literal = "SELECT ' FOR UPDATE'";
+        pageSql = SqlMakeTools.makePageSql(literal);
+        assertEquals(literal + " LIMIT ?,?", pageSql.getFirst());
+        assertEquals("SELECT COUNT(*) FROM (" + literal + ") temp", pageSql.getSecond());
+    }
+
+    @Test
+    public void directLimitKeepsLockAfterLimitRegardlessOfCallOrder() {
+        for (String lock : new String[]{"FOR UPDATE", "LOCK IN SHARE MODE"}) {
+            for (boolean lockFirst : new boolean[]{false, true}) {
+                for (boolean withOffset : new boolean[]{false, true}) {
+                    SQL sql = new SQL().select("*").from(MemberEntity.class).where("active", true);
+                    if (lockFirst) {
+                        applyLock(sql, lock);
+                    }
+                    if (withOffset) {
+                        sql.limit(1, 2);
+                    } else {
+                        sql.limit(2);
+                    }
+                    if (!lockFirst) {
+                        applyLock(sql, lock);
+                    }
+                    Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+                    assertEquals("SELECT * FROM tb_member WHERE active = ? LIMIT "
+                            + (withOffset ? "?, ?" : "?") + " " + lock, pair.getFirst());
+                    assertArrayEquals(withOffset ? new Object[]{true, 1, 2} : new Object[]{true, 2}, pair.getSecond());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void directForUpdateLimitExecutesThroughResult() {
+        for (int i = 1; i <= 4; i++) {
+            memberDao.save(newMember(i, "member" + i, 20 + i));
+        }
+        List<MemberEntity> result = memberDao.queryWithSql(MemberEntity.class,
+                new SQL().select("*").from(MemberEntity.class).orderBy(Sort.asc("id"))
+                        .forUpdate().limit(1, 2)).queryList();
+        assertEquals(2, result.size());
+        assertEquals(Integer.valueOf(2), result.get(0).getId());
+        assertEquals(Integer.valueOf(3), result.get(1).getId());
+    }
+
+    @Test(expected = GyjdbcException.class)
+    public void resultPagingStillRejectsAnExistingLimitWithLock() {
+        memberDao.queryWithSql(MemberEntity.class,
+                new SQL().select("*").from(MemberEntity.class).limit(2).forUpdate())
+                .pageQuery(new Page(1, 2));
+    }
+
+    @Test
+    public void unionBranchLocksAndLimitsRemainInTheirOwnBranches() {
+        SQL first = new SQL().select("id").from(MemberEntity.class).where("id", 1).limit(2).forUpdate();
+        SQL last = first.unionAll().select("id").from(MemberEntity.class)
+                .where("id", 3).lockInShareMode().limit(4);
+        String expected = "(SELECT id FROM tb_member WHERE id = ? LIMIT ? FOR UPDATE) UNION ALL "
+                + "(SELECT id FROM tb_member WHERE id = ? LIMIT ? LOCK IN SHARE MODE)";
+        for (SQL sql : new SQL[]{first, last}) {
+            Pair<String, Object[]> base = SqlMakeTools.useSql(sql);
+            assertEquals(expected, base.getFirst());
+            assertArrayEquals(new Object[]{1, 2, 3, 4}, base.getSecond());
+            Pair<String, String> pageSql = SqlMakeTools.makePageSql(base.getFirst());
+            assertEquals(expected + " LIMIT ?,?", pageSql.getFirst());
+            assertEquals("SELECT COUNT(*) FROM (" + expected + ") temp", pageSql.getSecond());
+        }
+    }
+
+    @Test
+    public void resultRetainsLockSnapshotAfterSqlObjectChanges() throws Exception {
+        CapturingJdbcTemplate capture = new CapturingJdbcTemplate();
+        EntityDaoImpl<MemberEntity, Integer> dao = capturingDao(capture);
+        SQL sql = new SQL().select("*").from(MemberEntity.class).where("active", true).forUpdate();
+        Result<MemberEntity> result = dao.queryWithSql(MemberEntity.class, sql);
+        sql.lockInShareMode().where("id", 9);
+        result.queryList();
+        assertEquals("SELECT * FROM tb_member WHERE active = ? FOR UPDATE", capture.pageSql);
+        assertArrayEquals(new Object[]{true}, capture.pageParams);
+        result.pageQuery(new Page(1, 2));
+        assertEquals("SELECT * FROM tb_member WHERE active = ? LIMIT ?,? FOR UPDATE", capture.pageSql);
+        assertArrayEquals(new Object[]{true, 0, 2}, capture.pageParams);
+        assertEquals("SELECT COUNT(*) FROM (SELECT * FROM tb_member WHERE active = ?) temp", capture.countSql);
+    }
+
+    private void applyLock(SQL sql, String lock) {
+        if ("FOR UPDATE".equals(lock)) {
+            sql.forUpdate();
+        } else {
+            sql.lockInShareMode();
+        }
+    }
+
+    private EntityDaoImpl<MemberEntity, Integer> capturingDao(CapturingJdbcTemplate capture) throws Exception {
+        EntityDaoImpl<MemberEntity, Integer> dao = new EntityDaoImpl<MemberEntity, Integer>() {};
+        Field field = EntityDaoImpl.class.getDeclaredField("jdbcTemplate");
+        field.setAccessible(true);
+        field.set(dao, capture);
+        return dao;
+    }
+
+    @Test
+    public void bothPagingEntrancesKeepLockAfterLimitAndOmitItFromCount() throws Exception {
+        // H2 不支持 LOCK IN SHARE MODE；这里检查交给 JDBC 的 SQL 和参数，不模拟 MySQL 锁行为。
+        CapturingJdbcTemplate capture = new CapturingJdbcTemplate();
+        EntityDaoImpl<MemberEntity, Integer> dao = capturingDao(capture);
+        for (String lock : new String[]{"FOR UPDATE", "LOCK IN SHARE MODE"}) {
+            for (boolean throughResult : new boolean[]{false, true}) {
+                SQL sql = new SQL().select("*").from(MemberEntity.class)
+                        .where("active", true).orderBy(Sort.asc("id"));
+                applyLock(sql, lock);
+                if (throughResult) {
+                    dao.queryWithSql(MemberEntity.class, sql).pageQuery(new Page(2, 2));
+                } else {
+                    dao.pageQueryWithSql(new Page(2, 2), MemberEntity.class, sql);
+                }
+                assertEquals("SELECT * FROM tb_member WHERE active = ? ORDER BY id ASC LIMIT ?,? " + lock, capture.pageSql);
+                assertArrayEquals(new Object[]{true, 2, 2}, capture.pageParams);
+                assertEquals("SELECT COUNT(*) FROM (SELECT * FROM tb_member WHERE active = ? ORDER BY id ASC) temp", capture.countSql);
+                assertArrayEquals(new Object[]{true}, capture.countParams);
+            }
+        }
+    }
+
+    private static class CapturingJdbcTemplate extends JdbcTemplate {
+        private String pageSql;
+        private Object[] pageParams;
+        private String countSql;
+        private Object[] countParams;
+
+        @Override
+        public <T> List<T> query(String sql, RowMapper<T> rowMapper, Object... args) {
+            return query(sql, args, rowMapper);
+        }
+
+        @Override
+        public <T> List<T> query(String sql, Object[] args, RowMapper<T> rowMapper) {
+            pageSql = sql;
+            pageParams = args;
+            return Collections.emptyList();
+        }
+
+        @Override
+        public <T> T queryForObject(String sql, Object[] args, Class<T> requiredType) {
+            countSql = sql;
+            countParams = args;
+            return requiredType.cast(Integer.valueOf(4));
+        }
     }
 
     // ───────────────── getColumVal 取值语义 ─────────────────

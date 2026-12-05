@@ -17,6 +17,26 @@ import static com.gysoft.jdbc.dao.EntityDao.*;
  */
 public class SqlMakeTools {
     /**
+     * 根据已渲染的查询生成分页 SQL 和计数 SQL。
+     * 仅拆出构建器生成的末尾锁子句，保留子查询内部的锁及原参数顺序。
+     *
+     * @return first 为分页 SQL，second 为计数 SQL
+     */
+    public static Pair<String, String> makePageSql(String sql) {
+        String baseSql = sql;
+        String lockClause = "";
+        for (String suffix : new String[]{" FOR UPDATE", " LOCK IN SHARE MODE"}) {
+            if (baseSql.endsWith(suffix)) {
+                baseSql = baseSql.substring(0, baseSql.length() - suffix.length());
+                lockClause = suffix;
+                break;
+            }
+        }
+        return new Pair<>(baseSql + " LIMIT ?,?" + lockClause,
+                "SELECT COUNT(*) FROM (" + baseSql + ") temp");
+    }
+
+    /**
      * 组装SQL
      *
      * @param clazz   类型

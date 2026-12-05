@@ -469,11 +469,10 @@ public class EntityDaoImpl<T, Id extends Serializable> implements EntityDao<T, I
         String baseSql = pair.getFirst();
         Object[] baseParams = pair.getSecond();
         //数据查询不包派生表,保证 SQL 里的 ORDER BY 直接作用于 LIMIT
-        String pageSql = baseSql + " LIMIT ?,?";
+        Pair<String, String> pageSql = SqlMakeTools.makePageSql(baseSql);
         Object[] pageParams = MixUtils.appendParams(baseParams, page.getOffset(), page.getPageSize());
-        List<E> paged = jdbcTemplate.query(pageSql, pageParams, EntityRowMapper.newRowMapper(clss));
-        String countSql = "SELECT COUNT(*) FROM (" + baseSql + ") temp";
-        Integer count = jdbcTemplate.queryForObject(countSql, baseParams, Integer.class);
+        List<E> paged = jdbcTemplate.query(pageSql.getFirst(), pageParams, EntityRowMapper.newRowMapper(clss));
+        Integer count = jdbcTemplate.queryForObject(pageSql.getSecond(), baseParams, Integer.class);
         return new PageResult<>(paged, count == null ? 0 : count);
     }
 
