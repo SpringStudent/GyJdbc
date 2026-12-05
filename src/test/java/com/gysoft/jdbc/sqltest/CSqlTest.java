@@ -483,6 +483,73 @@ public class CSqlTest {
         assertTrue(pair.getFirst().contains("UNION ALL"));
     }
 
+    @Test
+    public void selectUnionSubqueryShouldWrapAllBranches() {
+        for (boolean unionAll : new boolean[]{false, true}) {
+            SQL first = new SQL().select(ValueReference.newValueRef(10)).where("kind", "first");
+            SQL last = (unionAll ? first.unionAll() : first.union())
+                    .select(ValueReference.newValueRef(20)).where("kind", "second");
+            String union = unionAll ? " UNION ALL " : " UNION ";
+            for (SQL subquery : new SQL[]{first, last}) {
+                SQL sql = new SQL().select(ValueReference.newValueRef("before"), subquery, "m.id")
+                        .from("tb_member", "m").where("m.active", true);
+                Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+                assertEquals("SELECT ?, ((SELECT ? WHERE kind = ?)" + union
+                        + "(SELECT ? WHERE kind = ?)), m.id FROM tb_member m WHERE m.active = ?", pair.getFirst());
+                assertArrayEquals(new Object[]{"before", 10, "first", 20, "second", true}, pair.getSecond());
+            }
+        }
+    }
+
+    @Test
+    public void selectSubqueryAliasShouldFollowTheWholeExpressionWithoutChangingSource() {
+        for (boolean unionAll : new boolean[]{false, true}) {
+            SQL first = new SQL().select("id").from("a").where("flag", 1);
+            SQL subquery = unionAll
+                    ? first.unionAll().select("id").from("b").where("flag", 2)
+                    : first;
+            subquery.asTable("value_col");
+            Pair<String, Object[]> before = SqlMakeTools.useSql(subquery);
+            Pair<String, Object[]> pair = SqlMakeTools.useSql(new SQL().select(subquery, "m.id").from("m"));
+            String expected = unionAll
+                    ? "SELECT ((SELECT id FROM a WHERE flag = ?) UNION ALL (SELECT id FROM b WHERE flag = ?)) value_col, m.id FROM m"
+                    : "SELECT (SELECT id FROM a WHERE flag = ?) value_col, m.id FROM m";
+            assertEquals(expected, pair.getFirst());
+            assertArrayEquals(unionAll ? new Object[]{1, 2} : new Object[]{1}, pair.getSecond());
+            assertEquals("value_col", subquery.getAsTable());
+            Pair<String, Object[]> after = SqlMakeTools.useSql(subquery);
+            assertEquals(before.getFirst(), after.getFirst());
+            assertArrayEquals(before.getSecond(), after.getSecond());
+        }
+    }
+
+    @Test
+    public void selectUnionSubqueryShouldPreserveNestedFromParameterOrder() {
+        SQL source = new SQL().select("id").from("source").where("active", true).asTable("s");
+        SQL first = new SQL().select(ValueReference.newValueRef("first-select")).from(source).where("s.id", 1);
+        SQL last = first.unionAll().select(ValueReference.newValueRef("second-select"))
+                .from("b").where("id", 2).asTable("value_col");
+        SQL parentSource = new SQL().select("id").from("parent").where("flag", "parent").asTable("p");
+        SQL sql = new SQL().select(ValueReference.newValueRef("outer-select"), last, "p.id")
+                .from(parentSource).where("p.id", 3);
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals("SELECT ?, ((SELECT ? FROM( (SELECT id FROM source WHERE active = ?) s)  WHERE s.id = ?)"
+                + " UNION ALL (SELECT ? FROM b WHERE id = ?)) value_col, p.id"
+                + " FROM( (SELECT id FROM parent WHERE flag = ?) p)  WHERE p.id = ?", pair.getFirst());
+        assertArrayEquals(new Object[]{"outer-select", "first-select", true, 1, "second-select", 2, "parent", 3}, pair.getSecond());
+    }
+
+    @Test
+    public void selectUnionSubqueryShouldKeepBranchLimitsAndLocks() {
+        SQL subquery = new SQL().select("id").from("a").where("id", 1).limit(1).forUpdate()
+                .unionAll().select("id").from("b").where("id", 2).limit(1).lockInShareMode();
+        SQL sql = new SQL().select(new SQL().select(subquery), "m.id").from("m").where("m.id", 3);
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals("SELECT (SELECT ((SELECT id FROM a WHERE id = ? LIMIT ? FOR UPDATE)"
+                + " UNION ALL (SELECT id FROM b WHERE id = ? LIMIT ? LOCK IN SHARE MODE))), m.id FROM m WHERE m.id = ?", pair.getFirst());
+        assertArrayEquals(new Object[]{1, 1, 2, 1, 3}, pair.getSecond());
+    }
+
     // ==================== 子查询测试 ====================
 
     @Test

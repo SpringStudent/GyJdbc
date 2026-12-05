@@ -472,6 +472,10 @@ public class SqlMakeTools {
      * @version 1.0
      */
     public static Pair<String, Object[]> useSql(SQL sqlObj) {
+        return useSql(sqlObj, false);
+    }
+
+    private static Pair<String, Object[]> useSql(SQL sqlObj, boolean selectField) {
         //只有查询语句才需要虚拟查询树，其他场景不需要
         if (!SQL_SELECT.equals(sqlObj.getSqlType())) {
             return doSql(sqlObj);
@@ -485,6 +489,12 @@ public class SqlMakeTools {
             sqlTree.setChilds(new ArrayList<>());
             //递归组装SQL树
             buildSQLTree(parentSQL, sqlTree);
+            if (selectField) {
+                // 字段别名由 SELECT 层追加，不能夹在 UNION 分支之间。
+                for (SQLTree child : sqlTree.getChilds()) {
+                    child.setAsTable(null);
+                }
+            }
             //递归SQL树获取真正的sql和参数
             Pair<String, Object[]> pair = recurSql(sqlTree, new Pair<>("", new Object[]{}));
             String parentSql = pair.getFirst().trim();
@@ -552,12 +562,13 @@ public class SqlMakeTools {
                     params.add(((ValueReference) obj).getValue());
                 } else if (obj instanceof SQL) {
                     //兼容select字段为一条sql
-                    Pair<String, Object[]> temp = SqlMakeTools.useSql((SQL) obj);
-                    if (temp.getFirst().startsWith("(")) {
-                        sql.append(temp.getFirst()).append(", ");
-                    } else {
-                        sql.append("(").append(temp.getFirst()).append("), ");
+                    SQL subquery = (SQL) obj;
+                    Pair<String, Object[]> temp = useSql(subquery, true);
+                    sql.append("(").append(temp.getFirst()).append(")");
+                    if (StringUtils.isNotEmpty(subquery.getAsTable())) {
+                        sql.append(" ").append(subquery.getAsTable());
                     }
+                    sql.append(", ");
                     MixUtils.addAll(params, temp.getSecond());
                 } else if (obj instanceof FuncExpr) {
                     sql.append(((FuncExpr) obj).getSql()).append(", ");
