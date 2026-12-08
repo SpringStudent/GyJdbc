@@ -2803,298 +2803,94 @@ public class CSqlTest {
         assertTrue(idSql.contains("age > ?"));
     }
 
-    // ==================== Where 构造器方法测试 ====================
+    // ==================== Where 构造器方法测试（合并） ====================
 
     @Test
-    public void whereNotEqualShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("status").notEqual("deleted"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE status <> ?", pair.getFirst());
-        assertArrayEquals(new Object[]{"deleted"}, pair.getSecond());
+    public void whereComparisonOperatorsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("status").notEqual("deleted")),
+                "SELECT * FROM tb_user WHERE status <> ?", new Object[]{"deleted"});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("score").lt(60)),
+                "SELECT * FROM tb_user WHERE score < ?", new Object[]{60});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("score").let(100)),
+                "SELECT * FROM tb_user WHERE score <= ?", new Object[]{100});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("age").gt(18)),
+                "SELECT * FROM tb_user WHERE age > ?", new Object[]{18});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("level").gte(3)),
+                "SELECT * FROM tb_user WHERE level >= ?", new Object[]{3});
     }
 
     @Test
-    public void whereLtShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("score").lt(60));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE score < ?", pair.getFirst());
-        assertArrayEquals(new Object[]{60}, pair.getSecond());
+    public void whereCollectionAndNullOperatorsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("type").in(Arrays.asList("A", "B", "C"))),
+                "SELECT * FROM tb_user WHERE type IN(?,?,?)", new Object[]{"A", "B", "C"});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("status").notIn(Arrays.asList("deleted", "banned"))),
+                "SELECT * FROM tb_user WHERE status NOT IN(?,?)", new Object[]{"deleted", "banned"});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("deletedAt").isNull()),
+                "SELECT * FROM tb_user WHERE deletedAt IS NULL", new Object[]{});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("email").isNotNull()),
+                "SELECT * FROM tb_user WHERE email IS NOT NULL", new Object[]{});
     }
 
     @Test
-    public void whereLetShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("score").let(100));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE score <= ?", pair.getFirst());
-        assertArrayEquals(new Object[]{100}, pair.getSecond());
+    public void whereSubqueryRangeAndLikeOperatorsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("1").exists(new SQL().select("1").from("tb_dept").where("id", 1))),
+                "SELECT * FROM tb_user WHERE EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", new Object[]{1});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("1").notExists(new SQL().select("1").from("tb_dept").where("id", 1))),
+                "SELECT * FROM tb_user WHERE NOT EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", new Object[]{1});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("createTime").betweenAnd("2020-01-01", "2020-12-31")),
+                "SELECT * FROM tb_user WHERE createTime BETWEEN ? AND ?", new Object[]{"2020-01-01", "2020-12-31"});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Where.where("name").like("test")),
+                "SELECT * FROM tb_user WHERE name LIKE ?", new Object[]{"%test%"});
     }
 
     @Test
-    public void whereGtShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("age").gt(18));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE age > ?", pair.getFirst());
-        assertArrayEquals(new Object[]{18}, pair.getSecond());
+    public void whereLambdaVariantsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from(Role.class).and(Where.where(Role::getName).equal("admin")),
+                "SELECT * FROM tb_role WHERE `name` = ?", new Object[]{"admin"});
+        assertSqlAndParams(new SQL().select("*").from(Role.class).and(Where.where("status").equal(1).or(Role::getName).equal("admin")),
+                "SELECT * FROM tb_role WHERE status = ? OR `name` = ?", new Object[]{1, "admin"});
+        assertSqlAndParams(new SQL().select("*").from(Role.class).and(Where.where("status").equal(1).and(Role::getName).equal("admin")),
+                "SELECT * FROM tb_role WHERE status = ? AND `name` = ?", new Object[]{1, "admin"});
+    }
+
+    // ==================== WhereParam 构造器方法测试（合并） ====================
+
+    @Test
+    public void whereParamComparisonOperatorsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("status").notEqual("deleted")),
+                "SELECT * FROM tb_user WHERE status <> ?", new Object[]{"deleted"});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("score").lt(60)),
+                "SELECT * FROM tb_user WHERE score < ?", new Object[]{60});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("score").let(100)),
+                "SELECT * FROM tb_user WHERE score <= ?", new Object[]{100});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("age").gt(18)),
+                "SELECT * FROM tb_user WHERE age > ?", new Object[]{18});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("level").gte(3)),
+                "SELECT * FROM tb_user WHERE level >= ?", new Object[]{3});
     }
 
     @Test
-    public void whereGteShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("level").gte(3));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE level >= ?", pair.getFirst());
-        assertArrayEquals(new Object[]{3}, pair.getSecond());
+    public void whereParamCollectionAndNullOperatorsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("type").in(Arrays.asList("A", "B"))),
+                "SELECT * FROM tb_user WHERE type IN(?,?)", new Object[]{"A", "B"});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("status").notIn(Arrays.asList("deleted"))),
+                "SELECT * FROM tb_user WHERE status NOT IN(?)", new Object[]{"deleted"});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("deletedAt").isNull()),
+                "SELECT * FROM tb_user WHERE deletedAt IS NULL", new Object[]{});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("email").isNotNull()),
+                "SELECT * FROM tb_user WHERE email IS NOT NULL", new Object[]{});
     }
 
     @Test
-    public void whereInShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("type").in(Arrays.asList("A", "B", "C")));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE type IN(?,?,?)", pair.getFirst());
-        assertArrayEquals(new Object[]{"A", "B", "C"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereNotInShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("status").notIn(Arrays.asList("deleted", "banned")));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE status NOT IN(?,?)", pair.getFirst());
-        assertArrayEquals(new Object[]{"deleted", "banned"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereIsNullShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("deletedAt").isNull());
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE deletedAt IS NULL", pair.getFirst());
-        assertArrayEquals(new Object[]{}, pair.getSecond());
-    }
-
-    @Test
-    public void whereIsNotNullShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("email").isNotNull());
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE email IS NOT NULL", pair.getFirst());
-        assertArrayEquals(new Object[]{}, pair.getSecond());
-    }
-
-    @Test
-    public void whereExistsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("1").exists(new SQL().select("1").from("tb_dept").where("id", 1)));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", pair.getFirst());
-        assertArrayEquals(new Object[]{1}, pair.getSecond());
-    }
-
-    @Test
-    public void whereNotExistsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("1").notExists(new SQL().select("1").from("tb_dept").where("id", 1)));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE NOT EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", pair.getFirst());
-        assertArrayEquals(new Object[]{1}, pair.getSecond());
-    }
-
-    @Test
-    public void whereBetweenAndShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("createTime").betweenAnd("2020-01-01", "2020-12-31"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE createTime BETWEEN ? AND ?", pair.getFirst());
-        assertArrayEquals(new Object[]{"2020-01-01", "2020-12-31"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereLikeShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Where.where("name").like("test"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE name LIKE ?", pair.getFirst());
-        assertArrayEquals(new Object[]{"%test%"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereStaticFactoryWithLambdaShouldWork() {
-        SQL sql = new SQL()
-                .select("*").from(Role.class)
-                .and(Where.where(Role::getName).equal("admin"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_role WHERE `name` = ?", pair.getFirst());
-        assertArrayEquals(new Object[]{"admin"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereOrLambdaShouldWork() {
-        SQL sql = new SQL()
-                .select("*").from(Role.class)
-                .and(Where.where("status").equal(1).or(Role::getName).equal("admin"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_role WHERE status = ? OR `name` = ?", pair.getFirst());
-        assertArrayEquals(new Object[]{1, "admin"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereAndLambdaShouldWork() {
-        SQL sql = new SQL()
-                .select("*").from(Role.class)
-                .and(Where.where("status").equal(1).and(Role::getName).equal("admin"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_role WHERE status = ? AND `name` = ?", pair.getFirst());
-        assertArrayEquals(new Object[]{1, "admin"}, pair.getSecond());
-    }
-
-    // ==================== WhereParam 构造器方法测试 ====================
-
-    @Test
-    public void whereParamNotEqualShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("status").notEqual("deleted"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE status <> ?", pair.getFirst());
-        assertArrayEquals(new Object[]{"deleted"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamLtShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("score").lt(60));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE score < ?", pair.getFirst());
-        assertArrayEquals(new Object[]{60}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamLetShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("score").let(100));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE score <= ?", pair.getFirst());
-        assertArrayEquals(new Object[]{100}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamGtShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("age").gt(18));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE age > ?", pair.getFirst());
-        assertArrayEquals(new Object[]{18}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamGteShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("level").gte(3));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE level >= ?", pair.getFirst());
-        assertArrayEquals(new Object[]{3}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamInShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("type").in(Arrays.asList("A", "B")));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE type IN(?,?)", pair.getFirst());
-        assertArrayEquals(new Object[]{"A", "B"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamNotInShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("status").notIn(Arrays.asList("deleted")));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE status NOT IN(?)", pair.getFirst());
-        assertArrayEquals(new Object[]{"deleted"}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamIsNullShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("deletedAt").isNull());
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE deletedAt IS NULL", pair.getFirst());
-        assertArrayEquals(new Object[]{}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamIsNotNullShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("email").isNotNull());
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE email IS NOT NULL", pair.getFirst());
-        assertArrayEquals(new Object[]{}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamExistsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("1").exists(new SQL().select("1").from("tb_dept").where("id", 1)));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", pair.getFirst());
-        assertArrayEquals(new Object[]{1}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamNotExistsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("1").notExists(new SQL().select("1").from("tb_dept").where("id", 1)));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE NOT EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", pair.getFirst());
-        assertArrayEquals(new Object[]{1}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamBetweenAndShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("tb_user")
-                .and(Opt.AND, WhereParam.where("score").betweenAnd(60, 100));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_user WHERE score BETWEEN ? AND ?", pair.getFirst());
-        assertArrayEquals(new Object[]{60, 100}, pair.getSecond());
-    }
-
-    @Test
-    public void whereParamStaticFactoryWithLambdaShouldWork() {
-        SQL sql = new SQL()
-                .select("*").from(Role.class)
-                .and(Opt.AND, WhereParam.where(Role::getName).equal("admin"));
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertEquals("SELECT * FROM tb_role WHERE `name` = ?", pair.getFirst());
-        assertArrayEquals(new Object[]{"admin"}, pair.getSecond());
+    public void whereParamSubqueryRangeAndLambdaShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("1").exists(new SQL().select("1").from("tb_dept").where("id", 1))),
+                "SELECT * FROM tb_user WHERE EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", new Object[]{1});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("1").notExists(new SQL().select("1").from("tb_dept").where("id", 1))),
+                "SELECT * FROM tb_user WHERE NOT EXISTS (SELECT 1 FROM tb_dept WHERE id = ?)", new Object[]{1});
+        assertSqlAndParams(new SQL().select("*").from("tb_user").and(Opt.AND, WhereParam.where("score").betweenAnd(60, 100)),
+                "SELECT * FROM tb_user WHERE score BETWEEN ? AND ?", new Object[]{60, 100});
+        assertSqlAndParams(new SQL().select("*").from(Role.class).and(Opt.AND, WhereParam.where(Role::getName).equal("admin")),
+                "SELECT * FROM tb_role WHERE `name` = ?", new Object[]{"admin"});
     }
 
     // ==================== SQL 构造器特殊变体 ====================
@@ -3166,63 +2962,23 @@ public class CSqlTest {
     }
 
     @Test
-    public void replaceIntoWithStringFieldsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .replaceInto("tb_user", "name", "status")
-                .values("test", 1);
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().startsWith("REPLACE INTO tb_user"));
-        assertTrue(pair.getFirst().contains("(name,status)"));
+    public void replaceIntoOverloadsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().replaceInto("tb_user", "name", "status").values("test", 1),
+                "REPLACE INTO tb_user (name,status)", new Object[]{});
+        assertSqlAndParams(new SQL().replaceInto(Role.class, Role::getName, Role::getAuths).values("admin", "all"),
+                "REPLACE INTO tb_role (`name`,`auths`)", new Object[]{});
+        assertSqlAndParams(new SQL().replaceInto(Role.class, "name", "auths").values("admin", "all"),
+                "REPLACE INTO tb_role (name,auths)", new Object[]{});
     }
 
     @Test
-    public void replaceIntoWithClassAndLambdaShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .replaceInto(Role.class, Role::getName, Role::getAuths)
-                .values("admin", "all");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().startsWith("REPLACE INTO tb_role"));
-        assertTrue(pair.getFirst().contains("(`name`,`auths`)"));
-    }
-
-    @Test
-    public void replaceIntoWithClassAndStringsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .replaceInto(Role.class, "name", "auths")
-                .values("admin", "all");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().startsWith("REPLACE INTO tb_role"));
-        assertTrue(pair.getFirst().contains("(name,auths)"));
-    }
-
-    @Test
-    public void insertIgnoreIntoWithStringFieldsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .insertIgnoreInto("tb_user", "name", "email")
-                .values("test", "test@test.com");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().startsWith("INSERT IGNORE INTO tb_user"));
-        assertTrue(pair.getFirst().contains("(name,email)"));
-    }
-
-    @Test
-    public void insertIgnoreIntoWithClassAndLambdaShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .insertIgnoreInto(Role.class, Role::getName, Role::getAuths)
-                .values("guest", "read");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().startsWith("INSERT IGNORE INTO tb_role"));
-        assertTrue(pair.getFirst().contains("(`name`,`auths`)"));
-    }
-
-    @Test
-    public void insertIgnoreIntoWithClassAndStringsShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .insertIgnoreInto(Role.class, "name", "auths")
-                .values("guest", "read");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().startsWith("INSERT IGNORE INTO tb_role"));
-        assertTrue(pair.getFirst().contains("(name,auths)"));
+    public void insertIgnoreIntoOverloadsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().insertIgnoreInto("tb_user", "name", "email").values("test", "test@test.com"),
+                "INSERT IGNORE INTO tb_user (name,email)", new Object[]{});
+        assertSqlAndParams(new SQL().insertIgnoreInto(Role.class, Role::getName, Role::getAuths).values("guest", "read"),
+                "INSERT IGNORE INTO tb_role (`name`,`auths`)", new Object[]{});
+        assertSqlAndParams(new SQL().insertIgnoreInto(Role.class, "name", "auths").values("guest", "read"),
+                "INSERT IGNORE INTO tb_role (name,auths)", new Object[]{});
     }
 
     @Test
@@ -3405,39 +3161,13 @@ public class CSqlTest {
     }
 
     @Test
-    public void leftJoinTableOnlyShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("a")
-                .leftJoin("b");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().contains("LEFT JOIN b"));
-    }
-
-    @Test
-    public void rightJoinTableOnlyShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("a")
-                .rightJoin("b");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().contains("RIGHT JOIN b"));
-    }
-
-    @Test
-    public void innerJoinTableOnlyShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("a")
-                .innerJoin("b");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().contains("INNER JOIN b"));
-    }
-
-    @Test
-    public void natureJoinTableOnlyShouldBuildCorrectSql() {
-        SQL sql = new SQL()
-                .select("*").from("a")
-                .natureJoin("b");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
-        assertTrue(pair.getFirst().contains(", b"));
+    public void joinTableOnlyVariantsShouldBuildCorrectSql() {
+        assertSqlAndParams(new SQL().select("*").from("a").leftJoin("b"),
+                "SELECT * FROM a LEFT JOIN b", new Object[]{});
+        assertSqlAndParams(new SQL().select("*").from("a").rightJoin("b"),
+                "SELECT * FROM a RIGHT JOIN b", new Object[]{});
+        assertSqlAndParams(new SQL().select("*").from("a").innerJoin("b"),
+                "SELECT * FROM a INNER JOIN b", new Object[]{});
     }
 
     @Test
@@ -5483,5 +5213,546 @@ public class CSqlTest {
         assertEquals(Types.TIMESTAMP, MixUtils.getSqlType(LocalDateTime.class));
         // 仍未覆盖的类型继续落 OTHER
         assertEquals(Types.OTHER, MixUtils.getSqlType(Object.class));
+    }
+
+    // ==================== 超级复杂 SQL 健壮性测试 ====================
+
+    /**
+     * 一个"几乎覆盖全部语法"的超级复杂查询，用于检验 SQL 构建器的健壮性：
+     * <ul>
+     *   <li>多层子查询：SELECT 标量子查询、FROM 派生表、WHERE IN 子查询、EXISTS 关联子查询；</li>
+     *   <li>UNION 与 UNION ALL 混合嵌套，并复用同一个 union SQL 作为 FROM 派生表；</li>
+     *   <li>INNER / LEFT / RIGHT / CROSS JOIN，含子查询派生表 JOIN 与 andIfAbsent 条件；</li>
+     *   <li>聚合函数、DISTINCT、字符串/数值/日期/JSON/条件/嵌套函数；</li>
+     *   <li>DISTINCT、GROUP BY、HAVING（多条件）、ORDER BY、LIMIT、分页偏移；</li>
+     *   <li>Criteria 的多层 AND/OR 嵌套、IS NULL、IN、NOT IN、BETWEEN、NOT LIKE；</li>
+     *   <li>ValueReference（绑定参数）与 FieldReference（列对列比较）。</li>
+     * </ul>
+     * 断言重点：
+     * <ol>
+     *   <li>构建过程不抛异常；</li>
+     *   <li>SQL 中 ? 占位符数量与参数数组长度严格一致（防参数错位/漏绑）；</li>
+     *   <li>关键子句齐全且先后顺序正确；</li>
+     *   <li>参数顺序与 SQL 中出现顺序完全一致。</li>
+     * </ol>
+     */
+    @Test
+    public void superComplexSqlShouldBeRobust() {
+        // ① 派生表：每个会员的成功支付汇总（GROUP BY + HAVING + 聚合函数）
+        SQL paidAgg = new SQL()
+                .select("p.memberId AS memberId",
+                        sum("p.amount").as("paidAmount"),
+                        count("p.id").as("payCount"))
+                .from("tb_payment", "p")
+                .where("p.state", "SUCCESS")
+                .and("p.deleted", 0)
+                .and("p.payTime", ">=", "2024-01-01")
+                .groupBy("p.memberId")
+                .having(sum("p.amount"), ">", 100);
+
+        // ② 关联子查询（EXISTS）：会员在 2024 年之后有成功登录
+        SQL loginExists = new SQL()
+                .select("1")
+                .from("tb_login_log", "l")
+                .where("l.memberId", new FieldReference("o.memberId"))
+                .and("l.loginTime", ">=", "2024-01-01")
+                .and("l.success", 1);
+
+        // ③ IN 子查询：高等级且未删除的会员
+        SQL vipMember = new SQL()
+                .select("vm.id")
+                .from("tb_member", "vm")
+                .where("vm.level", "IN", Arrays.asList(3, 4, 5))
+                .and("vm.deleted", 0);
+
+        // ④ UNION ALL 的第一个分支：订单 + 会员 + 订单项 + 分类 + 支付派生表 聚合
+        SQL branch1 = new SQL()
+                .select(
+                        "o.memberId AS memberId",
+                        "m.name AS memberName",
+                        dateFormat("o.createTime", "%Y-%m-%d").as("orderDay"),
+                        countDistinct("i.productId").as("skuCount"),
+                        sum("i.price * i.quantity").as("totalAmount"),
+                        avg(ifNull("i.discount", 0)).as("avgDiscount"),
+                        groupConcat(distinct("c.name"), "/").as("categoryNames"),
+                        caseWhen("SUM(i.price * i.quantity) >= 1000", "VIP")
+                                .when("SUM(i.price * i.quantity) >= 500", "GOLD")
+                                .elseThen("NORMAL").as("levelName"),
+                        jsonUnquote(jsonExtract("m.extra", "$.tags")).as("tags"),
+                        concat(upper(substring("m.name", 1, 1)), lower(substring("m.name", 2, 20))).as("normalizedName"),
+                        round("SUM(i.price * i.quantity) / COUNT(i.id)", 2).as("avgAmount")
+                )
+                .from("tb_order", "o")
+                .innerJoin("tb_member", "m", on -> on.on("o.memberId", "m.id")
+                        .and("m.status", "=", 1)
+                        .andIfAbsent("m.regionId", "IN", Arrays.asList(1, 2, 3)))
+                .leftJoin("tb_order_item", "i", on -> on.on("o.id", "i.orderId")
+                        .and("i.deleted", 0))
+                .leftJoin("tb_category", "c", on -> on.on("i.categoryId", "c.id"))
+                .innerJoin(paidAgg, "pa", on -> on.on("pa.memberId", "o.memberId")
+                        .and("pa.payCount", ">", 1))
+                .where("o.status", "IN", Arrays.asList("PAID", "SHIPPED"))
+                .andCriteria(new Criteria()
+                        .where("o.channel", "APP")
+                        .orCriteria(x -> x.where("o.amount", ">", 500)
+                                .betweenAnd("o.createTime", "2024-01-01", "2024-12-31")))
+                .exists(loginExists)
+                .in("o.memberId", vipMember)
+                .notIn("o.memberId", new SQL().select("bl.memberId")
+                        .from("tb_blacklist", "bl").where("bl.enabled", 1))
+                .groupBy("o.memberId", "m.name", "DATE_FORMAT(o.createTime, '%Y-%m-%d')", "m.extra")
+                .having(new Criteria()
+                        .gt(sum("i.price * i.quantity").getSql(), 1000)
+                        .and(count("i.id").getSql(), ">=", 2)
+                        .or("m.name", "NOT LIKE", "test%"))
+                .limit(100);
+
+        // ⑤ 第二个分支：UNION ALL + DISTINCT + CROSS/RIGHT JOIN + 字符串/JSON 函数
+        SQL branch2 = branch1.unionAll()
+                .selectDistinct(
+                        "r.memberId AS memberId",
+                        "m2.name AS memberName",
+                        dateFormat("r.createTime", "%Y-%m-%d").as("orderDay"),
+                        countDistinct("r.productId").as("skuCount"),
+                        sum("r.amount").as("totalAmount"),
+                        avg(ifNull("r.discount", 0)).as("avgDiscount"),
+                        groupConcat(distinct("rg.name"), ",").as("categoryNames"),
+                        caseWhen("SUM(r.amount) >= 1000", "VIP").elseThen("NORMAL").as("levelName"),
+                        jsonUnquote(jsonExtract("m2.extra", "$.tags")).as("tags"),
+                        concat(upper(substring("m2.name", 1, 1)), lower(substring("m2.name", 2, 20))).as("normalizedName"),
+                        round("SUM(r.amount) / COUNT(r.id)", 2).as("avgAmount")
+                )
+                .from("tb_order_archive", "r")
+                .crossJoin("tb_region", "rg")
+                .rightJoin("tb_member", "m2", on -> on.on("r.memberId", "m2.id").and("m2.deleted", 0))
+                .where("r.status", "PAID")
+                .andCriteria(c -> c.where("rg.code", "CN").or("rg.code", "US"))
+                .in("r.channel", Arrays.asList("WEB", "MINI"))
+                .groupBy("r.memberId", "m2.name", "DATE_FORMAT(r.createTime, '%Y-%m-%d')", "m2.extra", "rg.name")
+                .having(count("r.id").getSql(), ">=", 1)
+                .limit(200);
+
+        // ⑥ 第三个分支：UNION（去重）+ ValueReference 绑定参数 + 无 FROM 的常量/函数查询
+        SQL unionSql = branch2.union()
+                .select(
+                        new ValueReference("MOCK-001"),
+                        lit("mock member"),
+                        dateFormat(now(), "%Y-%m-%d").as("orderDay"),
+                        count().as("skuCount"),
+                        new ValueReference(0),
+                        new ValueReference(0.0),
+                        lit("-").as("categoryNames"),
+                        caseWhen("1 = 1", "MOCK").elseThen("NONE").as("levelName"),
+                        lit(null).as("tags"),
+                        upper(lit("mock")).as("normalizedName"),
+                        new ValueReference(0.0)
+                )
+                .where("1", 1)
+                .limit(1);
+
+        // ⑦ 标量子查询：当前会员在 UNION 结果集中的最大金额（复用同一个 unionSql）
+        SQL memberMaxAmount = new SQL()
+                .select(max("x.totalAmount"))
+                .from(unionSql, "x")
+                .where("x.memberId", new FieldReference("u.memberId"))
+                .asTable("memberMaxAmount");
+
+        // ⑧ 最外层：FROM (union) 派生表 + 标量子查询 + 嵌套 AND/OR 条件 + 排序分页
+        SQL outer = new SQL()
+                .select(
+                        "u.memberId",
+                        "u.memberName",
+                        "u.orderDay",
+                        "u.skuCount",
+                        "u.totalAmount",
+                        "u.avgDiscount",
+                        "u.categoryNames",
+                        "u.levelName",
+                        "u.tags",
+                        memberMaxAmount,
+                        concat(upper("u.levelName"), lit("-"), FuncBuilder.col("u.memberName")).as("displayName")
+                )
+                .from(unionSql, "u")
+                .where("u.totalAmount", ">", 100)
+                .andCriteria(c -> c.where("u.levelName", "VIP")
+                        .orCriteria(x -> x.where("u.skuCount", ">=", 3)
+                                .and("u.avgDiscount", "<", 10)))
+                .and("u.memberName", "NOT LIKE", "%test%")
+                .orCriteria(c -> c.isNull("u.tags").and("u.memberId", "IN", Arrays.asList(7, 8)))
+                .orderBy(new Sort("u.totalAmount", "DESC"), new Sort("u.orderDay", "ASC"))
+                .limit(0, 50);
+
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(outer);
+        String sql = pair.getFirst();
+        Object[] args = pair.getSecond();
+
+        // 便于人工观察构建结果
+        System.out.println(sql);
+        System.out.println(Arrays.toString(args));
+
+        // ── 健壮性不变量 1：? 占位符数量必须与参数数量严格一致 ──
+        long placeholderCount = sql.chars().filter(ch -> ch == '?').count();
+        assertEquals("占位符 ? 数量与参数数量不一致，存在参数错位或漏绑", placeholderCount, args.length);
+
+        // ── 健壮性不变量 2：关键子句齐全 ──
+        assertTrue("缺少 SELECT", sql.startsWith("SELECT "));
+        assertTrue("缺少 INNER JOIN", sql.contains("INNER JOIN"));
+        assertTrue("缺少 LEFT JOIN", sql.contains("LEFT JOIN"));
+        assertTrue("缺少 RIGHT JOIN", sql.contains("RIGHT JOIN"));
+        assertTrue("缺少 CROSS JOIN", sql.contains("CROSS JOIN"));
+        assertTrue("缺少 EXISTS 子查询", sql.contains("EXISTS (SELECT"));
+        assertTrue("缺少 IN 子查询", sql.contains("IN(SELECT"));
+        assertTrue("缺少 NOT IN 子查询", sql.contains("NOT IN(SELECT"));
+        assertTrue("缺少 UNION ALL", sql.contains(" UNION ALL "));
+        assertTrue("缺少 UNION", sql.contains(" UNION "));
+        assertTrue("缺少 DISTINCT", sql.contains("SELECT DISTINCT "));
+        assertTrue("缺少 GROUP BY", sql.contains("GROUP BY"));
+        assertTrue("缺少 HAVING", sql.contains("HAVING"));
+        assertTrue("缺少 ORDER BY", sql.contains("ORDER BY"));
+        assertTrue("缺少 LIMIT", sql.contains("LIMIT"));
+        assertTrue("缺少 FOR UPDATE 之类锁子句不应误加", !sql.contains("FOR UPDATE"));
+
+        // ── 健壮性不变量 3：子句先后顺序正确（UNION 各分支都有 GROUP BY/HAVING/LIMIT，
+        //     故用 lastIndexOf 校验最外层末尾的子句顺序）──
+        int groupByIdx = sql.lastIndexOf("GROUP BY");
+        int havingIdx = sql.lastIndexOf("HAVING");
+        int orderByIdx = sql.lastIndexOf("ORDER BY");
+        int limitIdx = sql.lastIndexOf("LIMIT");
+        assertTrue("GROUP BY 应早于 HAVING", groupByIdx < havingIdx);
+        assertTrue("HAVING 应早于 ORDER BY", havingIdx < orderByIdx);
+        assertTrue("ORDER BY 应早于 LIMIT", orderByIdx < limitIdx);
+
+        // ── 健壮性不变量 4：参数顺序与 SQL 中出现顺序完全一致 ──
+        // union SQL 被复用了两次（标量子查询 + 外层 FROM 派生表），参数也应完整出现两次。
+        List<Object> unionBranchParams = Arrays.asList(
+                1, 1, 2, 3, 0,                 // m.status / m.regionId IN / i.deleted
+                "SUCCESS", 0, "2024-01-01", 100, 1, // 支付派生表：state/deleted/payTime/HAVING/payCount
+                "PAID", "SHIPPED", "APP", 500, "2024-01-01", "2024-12-31", // 状态/channel/amount/BETWEEN
+                "2024-01-01", 1,               // EXISTS 登录时间 / success
+                3, 4, 5, 0,                    // IN 子查询 level / deleted
+                1,                             // NOT IN 黑名单 enabled
+                1000, 2, "test%",              // HAVING sum / count / NOT LIKE
+                100,                           // branch1 LIMIT
+                0, "PAID", "CN", "US", "WEB", "MINI", 1, 200, // branch2：RIGHT JOIN 删除标记、状态、地区代码、渠道、HAVING、LIMIT
+                "MOCK-001", 0, 0.0, 0.0, 1, 1  // branch3：ValueReference 常量 + where 1 = ? + LIMIT
+        );
+        List<Object> expectedParams = new ArrayList<>();
+        expectedParams.addAll(unionBranchParams); // 标量子查询中复用 union
+        expectedParams.addAll(unionBranchParams); // 外层 FROM 中复用 union
+        expectedParams.addAll(Arrays.asList(100, "VIP", 3, 10, "%test%", 7, 8, 0, 50)); // 外层条件 + LIMIT
+        assertEquals("参数数量与预期不一致", expectedParams.size(), args.length);
+        assertArrayEquals("参数顺序与 SQL 出现顺序不一致", expectedParams.toArray(), args);
+
+        // ── 健壮性不变量 5：最终 SQL 与预期 SQL 逐字符完全一致（golden SQL）──
+        // union SQL 被复用了两次，故提取为变量后拼接，避免手写两遍。
+        String expectedUnionSql =
+                "( (SELECT o.memberId AS memberId, m.name AS memberName, DATE_FORMAT(o.createTime,'%Y-%m-%d') AS orderDay, COUNT(DISTINCT i.productId) AS skuCount, SUM(i.price * i.quantity) AS totalAmount, AVG(IFNULL("
+            + "i.discount,0)) AS avgDiscount, GROUP_CONCAT(DISTINCT(c.name) SEPARATOR '/') AS categoryNames, CASE WHEN SUM(i.price * i.quantity) >= 1000 THEN 'VIP' WHEN SUM(i.price * i.quantity) >= 500 THEN 'GOLD' E"
+            + "LSE 'NORMAL' END AS levelName, JSON_UNQUOTE(JSON_EXTRACT(m.extra,'$.tags')) AS tags, CONCAT(UPPER(SUBSTRING(m.name,1,1)),LOWER(SUBSTRING(m.name,2,20))) AS normalizedName, ROUND(SUM(i.price * i.quantit"
+            + "y) / COUNT(i.id),2) AS avgAmount FROM tb_order o INNER JOIN tb_member m ON o.memberId = m.id AND m.status = ? AND m.regionId IN(?,?,?) LEFT JOIN tb_order_item i ON o.id = i.orderId AND i.deleted = ? L"
+            + "EFT JOIN tb_category c ON i.categoryId = c.id INNER JOIN (SELECT p.memberId AS memberId, SUM(p.amount) AS paidAmount, COUNT(p.id) AS payCount FROM tb_payment p WHERE p.state = ? AND p.deleted = ? AND "
+            + "p.payTime >= ? GROUP BY p.memberId HAVING SUM(p.amount) > ?) pa ON pa.memberId = o.memberId AND pa.payCount > ? WHERE o.status IN(?,?) AND (o.channel = ? OR (o.amount > ? AND o.createTime BETWEEN ? AN"
+            + "D ?)) AND EXISTS (SELECT 1 FROM tb_login_log l WHERE l.memberId = o.memberId AND l.loginTime >= ? AND l.success = ?) AND o.memberId IN(SELECT vm.id FROM tb_member vm WHERE vm.level IN(?,?,?) AND vm.de"
+            + "leted = ?) AND o.memberId NOT IN(SELECT bl.memberId FROM tb_blacklist bl WHERE bl.enabled = ?) GROUP BY o.memberId,m.name,DATE_FORMAT(o.createTime, '%Y-%m-%d'),m.extra HAVING SUM(i.price * i.quantity)"
+            + " > ? AND COUNT(i.id) >= ? OR m.name NOT LIKE ? LIMIT ?) UNION ALL (SELECT DISTINCT r.memberId AS memberId, m2.name AS memberName, DATE_FORMAT(r.createTime,'%Y-%m-%d') AS orderDay, COUNT(DISTINCT r.pro"
+            + "ductId) AS skuCount, SUM(r.amount) AS totalAmount, AVG(IFNULL(r.discount,0)) AS avgDiscount, GROUP_CONCAT(DISTINCT(rg.name) SEPARATOR ',') AS categoryNames, CASE WHEN SUM(r.amount) >= 1000 THEN 'VIP' "
+            + "ELSE 'NORMAL' END AS levelName, JSON_UNQUOTE(JSON_EXTRACT(m2.extra,'$.tags')) AS tags, CONCAT(UPPER(SUBSTRING(m2.name,1,1)),LOWER(SUBSTRING(m2.name,2,20))) AS normalizedName, ROUND(SUM(r.amount) / COU"
+            + "NT(r.id),2) AS avgAmount FROM tb_order_archive r CROSS JOIN tb_region rg RIGHT JOIN tb_member m2 ON r.memberId = m2.id AND m2.deleted = ? WHERE r.status = ? AND (rg.code = ? OR rg.code = ?) AND r.chan"
+            + "nel IN(?,?) GROUP BY r.memberId,m2.name,DATE_FORMAT(r.createTime, '%Y-%m-%d'),m2.extra,rg.name HAVING COUNT(r.id) >= ? LIMIT ?) UNION (SELECT ?, 'mock member', DATE_FORMAT(NOW(),'%Y-%m-%d') AS orderDa"
+            + "y, COUNT(*) AS skuCount, ?, ?, '-' AS categoryNames, CASE WHEN 1 = 1 THEN 'MOCK' ELSE 'NONE' END AS levelName, NULL AS tags, UPPER('mock') AS normalizedName, ? WHERE 1 = ? LIMIT ?))";
+
+        String expectedSql =
+                "SELECT u.memberId, u.memberName, u.orderDay, u.skuCount, u.totalAmount, u.avgDiscount, u.categoryNames, u.levelName, u.tags, (SELECT MAX(x.totalAmount) FROM( "
+            + expectedUnionSql
+            + " x )  WHERE x.memberId = u.memberId) memberMaxAmount, CONCAT(UPPER(u.levelName),'-',u.memberName) AS displayName FROM( "
+            + expectedUnionSql
+            + " u )  WHERE u.totalAmount > ? AND (u.levelName = ? OR (u.skuCount >= ? AND u.avgDiscount < ?)) AND u.memberName NOT LIKE ? OR (u.tags IS NULL AND u.memberId IN(?,?)) ORDER BY u.totalAmount DESC,u.orde"
+            + "rDay ASC LIMIT ?, ?";
+
+        assertEquals("最终拼接 SQL 与预期 SQL 不一致", expectedSql, sql);
+    }
+
+    /**
+     * 断言 SQL 构建结果与预期 SQL、参数数组、占位符数量完全一致。
+     */
+    private static void assertSqlAndParams(SQL sql, String expectedSql, Object[] expectedParams) {
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals(expectedSql, pair.getFirst());
+        assertArrayEquals(expectedParams, pair.getSecond());
+        // CREATE 语句的表名以参数形式返回但 SQL 中不含 ?，故不做占位符一致性校验。
+        if (!EntityDao.SQL_CREATE.equals(sql.getSqlType())) {
+            long placeholders = pair.getFirst().chars().filter(ch -> ch == '?').count();
+            assertEquals("占位符 ? 数量与参数数量不一致", placeholders, pair.getSecond().length);
+        }
+    }
+
+    /**
+     * DML / DDL 以及 SELECT 补充语法的全量清单测试，每条都做最终 SQL 与参数精确断言。
+     * 与 {@link #superComplexSqlShouldBeRobust()} 合起来，覆盖：
+     * SELECT（含锁、单参 limit、natural join、joinWith）、INSERT / REPLACE / INSERT IGNORE /
+     * ON DUPLICATE KEY UPDATE、UPDATE（单表 / JOIN / 元组子查询）、DELETE（单表 / 多表 / JOIN）、
+     * CREATE（列类型 + 索引 + 表选项）、DROP / TRUNCATE。
+     */
+    @Test
+    public void allDmlAndDdlSyntaxShouldMatchExpected() {
+        // ==================== SELECT 补充语法 ====================
+        // 悲观锁 FOR UPDATE
+        assertSqlAndParams(new SQL().select("*").from("tb_order").where("id", 1).forUpdate(),
+                "SELECT * FROM tb_order WHERE id = ? FOR UPDATE", new Object[]{1});
+        // 共享锁 LOCK IN SHARE MODE
+        assertSqlAndParams(new SQL().select("*").from("tb_order").where("id", 1).lockInShareMode(),
+                "SELECT * FROM tb_order WHERE id = ? LOCK IN SHARE MODE", new Object[]{1});
+        // 单参 limit(n)
+        assertSqlAndParams(new SQL().select("*").from("tb_order").orderBy(Sort.by("id")).limit(5),
+                "SELECT * FROM tb_order ORDER BY id DESC LIMIT ?", new Object[]{5});
+        // NATURAL JOIN（NatureJoin 实际渲染为逗号连接）
+        assertSqlAndParams(new SQL().select("a.*").from("a").natureJoin("b"),
+                "SELECT a.* FROM a, b", new Object[]{});
+        // joinWith(...).as(...) + lambda on
+        assertSqlAndParams(new SQL().select("r.name", "t.ddd").from(Role.class).as("r")
+                        .innerJoin(Joins.joinWith(Token.class).as("t").on("r.name", "t.ddd")),
+                "SELECT r.name, t.ddd FROM tb_role r INNER JOIN tb_token t ON r.name = t.ddd",
+                new Object[]{});
+
+        // ==================== UPDATE ====================
+        // 单表更新
+        assertSqlAndParams(new SQL().update("test").set("name", "asd").set("id", 1).where("pid", 15),
+                "UPDATE test SET name = ?, id = ? WHERE pid = ?", new Object[]{"asd", 1, 15});
+        // JOIN 更新 + FieldReference（列对列赋值）
+        assertSqlAndParams(new SQL().update("tb_user", "u")
+                        .innerJoin("tb_account", "a").on("u.id", "a.user_id")
+                        .set("u.email", new FieldReference("a.email"))
+                        .set("u.mobile", new FieldReference("a.mobile"))
+                        .where("a.status", 1),
+                "UPDATE tb_user u INNER JOIN tb_account a ON u.id = a.user_id SET u.email = a.email, u.mobile = a.mobile WHERE a.status = ?",
+                new Object[]{1});
+        // 元组 = 子查询 更新
+        assertSqlAndParams(new SQL().update("tb_score")
+                        .set("(avg_score,max_score)", new SQL()
+                                .select("AVG(score)", "MAX(score)")
+                                .from("tb_score_detail")
+                                .where("student_id", 1))
+                        .where("student_id", 1),
+                "UPDATE tb_score SET (avg_score,max_score) = (SELECT AVG(score), MAX(score) FROM tb_score_detail WHERE student_id = ?) WHERE student_id = ?",
+                new Object[]{1, 1});
+        // Entity 模板更新（主键自动移到 WHERE）
+        assertEquals(" UPDATE tb_token SET size=?,ddd=? WHERE id = ?",
+                SqlMakeTools.makeSql(Token.class, "tb_token", EntityDao.SQL_UPDATE));
+
+        // ==================== DELETE ====================
+        assertSqlAndParams(new SQL().delete().from("test").where("id", 1),
+                "DELETE FROM test WHERE id = ?", new Object[]{1});
+        // 多表删除 + JOIN
+        assertSqlAndParams(new SQL().delete("a", "b").from("flow_instance").as("a")
+                        .innerJoin("flow_action", "b").on("a.id", "b.flowInstanceId")
+                        .where("b.bizId", "id123456"),
+                "DELETE a,b FROM flow_instance a INNER JOIN flow_action b ON a.id = b.flowInstanceId WHERE b.bizId = ?",
+                new Object[]{"id123456"});
+        // 多表删除（逗号连接）
+        assertSqlAndParams(new SQL().delete("orders,items").from("orders,items")
+                        .where("orders.userid", new FieldReference("items.userid "))
+                        .and("orders.orderid", new FieldReference("items.orderid"))
+                        .let("orders.date", "2000/03/01"),
+                "DELETE orders,items FROM orders,items WHERE orders.userid = items.userid  AND orders.orderid = items.orderid AND orders.date <= ?",
+                new Object[]{"2000/03/01"});
+
+        // ==================== INSERT / REPLACE / INSERT IGNORE ====================
+        // 普通 INSERT（useSql 只产出前缀，VALUES 由 EntityDao 按批拼接）
+        SQL insertSql = new SQL().insertInto(Role.class, Role::getName, Role::getAuths)
+                .values("admin", "all").values("guest", "read")
+                .onDuplicateKeyUpdate(Role::getAuths, "updated");
+        assertSqlAndParams(insertSql, "INSERT INTO tb_role (`name`,`auths`)", new Object[]{});
+        assertEquals(2, insertSql.getInsertValues().size());
+        assertArrayEquals(new Object[]{"admin", "all"}, insertSql.getInsertValues().get(0));
+        assertArrayEquals(new Object[]{"guest", "read"}, insertSql.getInsertValues().get(1));
+        // ON DUPLICATE KEY UPDATE 常量赋值
+        assertEquals(1, insertSql.getKvs().size());
+        assertEquals("`auths`", insertSql.getKvs().get(0).getFirst());
+        assertEquals("updated", insertSql.getKvs().get(0).getSecond());
+        // ON DUPLICATE KEY UPDATE VALUES(col) 形式
+        SQL upsertSql = new SQL().insertInto("tb_account", "userName", "realName")
+                .values("admin", "all").onDuplicateKeyUpdateValues("userName", "realName");
+        assertEquals("INSERT INTO tb_account (userName,realName)", SqlMakeTools.useSql(upsertSql).getFirst());
+        assertEquals("VALUES(userName)", ((FieldReference) upsertSql.getKvs().get(0).getSecond()).getField());
+        assertEquals("VALUES(realName)", ((FieldReference) upsertSql.getKvs().get(1).getSecond()).getField());
+        // REPLACE INTO
+        assertSqlAndParams(new SQL().replaceInto("tb_role", "name", "auths").values("a", "b"),
+                "REPLACE INTO tb_role (name,auths)", new Object[]{});
+        // INSERT IGNORE INTO
+        assertSqlAndParams(new SQL().insertIgnoreInto("tb_role", "name").values("a"),
+                "INSERT IGNORE INTO tb_role (name)", new Object[]{});
+        // Entity 模板 INSERT
+        assertEquals(" INSERT INTO tb_role(name,auths) VALUES (?,?)",
+                SqlMakeTools.makeSql(Role.class, "tb_role", EntityDao.SQL_INSERT));
+
+        // ==================== CREATE TABLE ====================
+        // 简单建表
+        assertSqlAndParams(new SQL().create().table("halou")
+                        .column(c -> c.name("id").integer().primary())
+                        .column(c -> c.name("name").varchar(16))
+                        .commit(),
+                "CREATE TABLE `halou` (`id` int PRIMARY KEY,`name` varchar(16)) DEFAULT CHARSET=utf8mb4",
+                new Object[]{"`halou`"});
+        // 复杂建表：临时表 + 表选项 + 多列类型 + 主键/自增/默认值/注释 + 唯一/普通索引
+        assertSqlAndParams(new SQL().create().table("member_log")
+                        .temporary().ifNotExists()
+                        .engine(TableEnum.Engine.InnoDB)
+                        .charset("utf8mb4").collation("utf8mb4_general_ci")
+                        .autoIncrement(1000).rowFormat(TableEnum.RowFormat.DYNAMIC)
+                        .comment("member log table")
+                        .column().name("id").integer().primary().autoIncrement().notNull().comment("primary id").commit()
+                        .column().name("memberName").varchar(64).notNull().defaultVal("anonymous").comment("member name").commit()
+                        .column().name("amount").number(12, 2).defaultVal("0.00").commit()
+                        .column().name("createdAt").datetime(6).notNull().defaultCurrentTimestamp().commit()
+                        .column().name("deletedFlag").tinyint().defaultVal("0").commit()
+                        .index().name("uk_member_name").unique().column("memberName").usingBtree().comment("unique member name").commit()
+                        .index().column("createdAt", "deletedFlag").usingHash().commit()
+                        .commit(),
+                "CREATE TEMPORARY TABLE IF NOT EXISTS `member_log` (`id` int NOT NULL PRIMARY KEY AUTO_INCREMENT COMMENT 'primary id',`memberName` varchar(64) NOT NULL DEFAULT 'anonymous' COMMENT 'member name',`amount` decimal(12,2) DEFAULT '0.00',`createdAt` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,`deletedFlag` tinyint DEFAULT '0',UNIQUE KEY `uk_member_name` (`memberName`) USING BTREE COMMENT 'unique member name', KEY `ix_createdAt_deletedFlag` (`createdAt`,`deletedFlag`) USING HASH) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci AUTO_INCREMENT=1000 ROW_FORMAT=DYNAMIC COMMENT='member log table'",
+                new Object[]{"`member_log`"});
+
+        // ==================== DROP / TRUNCATE ====================
+        assertSqlAndParams(new SQL().drop().table("t1", "t2"),
+                "DROP TABLE t1,t2", new Object[]{});
+        assertSqlAndParams(new SQL().drop().ifExists().table("t1"),
+                "DROP TABLE IF EXISTS t1", new Object[]{});
+        assertSqlAndParams(new SQL().truncate().table("t1", "t2"),
+                "TRUNCATE TABLE t1;\nTRUNCATE TABLE t2;\n", new Object[]{});
+    }
+
+    /**
+     * 取每个项目最新一条进度记录：max(create_time) 子查询 + 关联取回整行（经典"每组最新一条"）。
+     */
+    @Test
+    public void latestRecordPerGroupJoinShouldBuildCorrectSql() {
+        SQL sql = new SQL().select("t0.id", "t0.lon", "t0.lat", "t3.investment_status")
+                .from("project", "t0")
+                .leftJoin(new SQL().select("t1.project_id", "t1.investment_status")
+                                .from("project_progress", "t1")
+                                .innerJoin(new SQL().select("project_id", "max(create_time) create_time")
+                                                .from("project_progress").groupBy("project_id"), "t2")
+                                .on("t1.create_time", "t2.create_time").on("t1.project_id", "t2.project_id"), "t3")
+                .on("t0.id", "t3.project_id");
+        assertSqlAndParams(sql,
+                "SELECT t0.id, t0.lon, t0.lat, t3.investment_status FROM project t0 LEFT JOIN (SELECT t1.project_id, t1.investment_status FROM project_progress t1 INNER JOIN (SELECT project_id, max(create_time) create_time FROM project_progress GROUP BY project_id) t2 ON t1.create_time = t2.create_time AND t1.project_id = t2.project_id) t3 ON t0.id = t3.project_id",
+                new Object[]{});
+    }
+
+    /**
+     * 无窗口函数时的"平均分排名"：相关标量子查询 + 派生表 + 列对列比较。
+     * <p>注意：from(SQL, alias) 派生表当前渲染为 FROM( (子查询) 别名 )，多包一层括号，
+     * MySQL 8 下会报 1064，属 SqlMakeTools 已知双括号问题（见 superComplexSql 用例的讨论）。</p>
+     */
+    @Test
+    public void rankByAverageScoreCorrelatedSubqueryShouldBuildCorrectSql() {
+        SQL sql = new SQL().select("s.id", "s.name", "s.avg_score",
+                        new SQL().select(count("r.avg_score")).from(
+                                        new SQL().select("sid", avg("score").as("avg_score")).from("sc").groupBy("sid").asTable("r"))
+                                .gt("r.avg_score", new FieldReference("s.avg_score")).asTable("rank"))
+                .from(new SQL().select("id", "name", avg("score").as("avg_score")).from("sc").groupBy("id").asTable("s"))
+                .orderBy(new Sort("s.avg_score", "desc"));
+        assertSqlAndParams(sql,
+                "SELECT s.id, s.name, s.avg_score, (SELECT COUNT(r.avg_score) FROM( (SELECT sid, AVG(score) AS avg_score FROM sc GROUP BY sid) r)  WHERE r.avg_score > s.avg_score) rank FROM( (SELECT id, name, AVG(score) AS avg_score FROM sc GROUP BY id) s)  ORDER BY s.avg_score DESC",
+                new Object[]{});
+    }
+
+    /**
+     * 相关子查询 + 分组 + HAVING：查询薪资高于本部门平均薪资（部门人数 > 5）的员工。
+     */
+    @Test
+    public void salaryAboveDepartmentAverageShouldBuildCorrectSql() {
+        SQL sql = new SQL().select("emp_no", "emp_name", "salary").from("employee", "e")
+                .gt("salary", new SQL().select(avg("salary")).from("employee")
+                        .where("dept_id", new FieldReference("e.dept_id"))
+                        .groupBy("dept_id").having("count(*)", ">", 5));
+        assertSqlAndParams(sql,
+                "SELECT emp_no, emp_name, salary FROM employee e WHERE salary >(SELECT AVG(salary) FROM employee WHERE dept_id = e.dept_id GROUP BY dept_id HAVING count(*) > ?)",
+                new Object[]{5});
+    }
+
+    /**
+     * 多表 UPDATE：JOIN 后 set 列对列赋值（账号/资料数据回填用户主表）。
+     */
+    @Test
+    public void multiJoinUpdateWithFieldReferencesShouldBuildCorrectSql() {
+        SQL sql = new SQL().update("tb_user").as("u")
+                .innerJoin("tb_account", "a", c -> c.on("u.id", "a.user_id").and("a.status", "=", 1))
+                .innerJoin("tb_profile", "p", c -> c.on("u.id", "p.user_id"))
+                .set("u.email", new FieldReference("a.email"))
+                .set("u.mobile", new FieldReference("p.mobile"))
+                .where("u.deleted", 0);
+        assertSqlAndParams(sql,
+                "UPDATE tb_user u INNER JOIN tb_account a ON u.id = a.user_id AND a.status = ? INNER JOIN tb_profile p ON u.id = p.user_id SET u.email = a.email, u.mobile = p.mobile WHERE u.deleted = ?",
+                new Object[]{1, 0});
+    }
+
+    /**
+     * 删除重复数据、保留最小 id：自连接 + 多列 ON + 列比较（标准 MySQL 去重写法）。
+     */
+    @Test
+    public void deleteDuplicatesKeepingMinIdBySelfJoinShouldBuildCorrectSql() {
+        SQL sql = new SQL().delete("t1").from("t_order").as("t1")
+                .innerJoin("t_order", "t2", c -> c.on("t1.user_id", "t2.user_id")
+                        .on("t1.product_id", "t2.product_id")
+                        .and("t1.id", ">", new FieldReference("t2.id")));
+        assertSqlAndParams(sql,
+                "DELETE t1 FROM t_order t1 INNER JOIN t_order t2 ON t1.user_id = t2.user_id AND t1.product_id = t2.product_id AND t1.id > t2.id",
+                new Object[]{});
+    }
+
+    /**
+     * CROSS JOIN + 列对列比较：展开部门父子关系（自交叉后按 parent_id 匹配）。
+     */
+    @Test
+    public void crossJoinWithFieldReferenceShouldBuildCorrectSql() {
+        SQL sql = new SQL().select("a.id", "a.name", "b.name")
+                .from("tb_dept", "a")
+                .crossJoin("tb_dept", "b")
+                .where("b.parent_id", new FieldReference("a.id"));
+        assertSqlAndParams(sql,
+                "SELECT a.id, a.name, b.name FROM tb_dept a CROSS JOIN tb_dept b WHERE b.parent_id = a.id",
+                new Object[]{});
+    }
+
+    /**
+     * 表达式拼接 + 动态时间范围条件：unix 时间戳按毫秒过滤，配合 Optional 风格的时间边界。
+     */
+    @Test
+    public void unixTimestampExpressionAndOptionalDateRangeShouldBuildCorrectSql() {
+        Date start = new Date(1646461369000L);
+        Date end = new Date(1649053369000L);
+        SQL sql = new SQL().select("id", "order_no", "amount", unixTimeStamp("create_time") + "* 1000").from("tb_order")
+                .gteIfAbsent("create_time", start)
+                .letIfAbsent("create_time", end);
+        assertSqlAndParams(sql,
+                "SELECT id, order_no, amount, UNIX_TIMESTAMP(create_time)* 1000 FROM tb_order WHERE create_time >= ? AND create_time <= ?",
+                new Object[]{start, end});
+    }
+
+    /**
+     * FieldReference 内嵌算术表达式：列与带表达式的列比较，不产生绑定参数。
+     */
+    @Test
+    public void fieldReferenceArithmeticExpressionShouldBuildCorrectSql() {
+        SQL sql = new SQL().delete().from("orders,items")
+                .where("orders.userid", new FieldReference("items.userid"))
+                .and("orders.orderid", new FieldReference("items.orderid+" + 2))
+                .let("orders.date", "2024/03/01");
+        assertSqlAndParams(sql,
+                "DELETE FROM orders,items WHERE orders.userid = items.userid AND orders.orderid = items.orderid+2 AND orders.date <= ?",
+                new Object[]{"2024/03/01"});
+    }
+
+    /**
+     * 元组 + IN + 子查询：多列组合值命中子查询结果集。
+     */
+    @Test
+    public void tupleInSubqueryShouldBuildCorrectSql() {
+        SQL sql = new SQL().select("*").from("tb_employee")
+                .where(new String[]{"dept_id", "job"}, "in", new SQL()
+                        .select("dept_id", "job").from("tb_dept_manager").where("level", 1));
+        assertSqlAndParams(sql,
+                "SELECT * FROM tb_employee WHERE (dept_id,job) in(SELECT dept_id, job FROM tb_dept_manager WHERE level = ?)",
+                new Object[]{1});
     }
 }

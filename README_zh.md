@@ -760,8 +760,7 @@ GyJdbc 自带两层测试，用普通的 `mvn test` 即可运行，无需 Docker
 
 验证 SQL 构建器生成的 SQL 语句和参数是否正确。
 
-- [`CSqlTest.java`](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java) — SQL 构建器语法测试：select/insert/update/delete、join、union、子查询、聚合函数、create/truncate/drop 等。
-- [`CriteriaTest.java`](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CriteriaTest.java) — `Criteria` 动态条件拼装测试。
+- [`CSqlTest.java`](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java) — SQL 构建器语法与 `Criteria` 动态条件拼装测试：select/insert/update/delete、join、union、子查询、聚合函数、create/truncate/drop 等。
 
 ### H2 集成测试（内存库，MySQL 模式）
 
@@ -787,7 +786,7 @@ mvn -Dtest=EntityDaoImplIT test # 只跑 H2 集成测试
 
 ## 更多示例
 
-- SQL 生成测试：[CSqlTest.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java)、[CriteriaTest.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CriteriaTest.java)
+- SQL 生成测试：[CSqlTest.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java)
 - H2 集成测试：[EntityDaoImplIT.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/jdbctest/EntityDaoImplIT.java)、[JdbcRoutingDataSourceIT.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/jdbctest/JdbcRoutingDataSourceIT.java)
 - 使用示例项目：
   - [remote-desktop-control](https://github.com/SpringStudent/remote-desktop-control)

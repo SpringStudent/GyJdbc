@@ -763,8 +763,7 @@ GyJdbc ships with two layers of tests. Both run with plain `mvn test` — no Doc
 
 Verify that the builders produce the expected SQL string and parameters.
 
-- [`CSqlTest.java`](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java) — SQL builder syntax: select/insert/update/delete, join, union, subqueries, aggregate functions, create/truncate/drop, and more.
-- [`CriteriaTest.java`](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CriteriaTest.java) — dynamic `Criteria` condition assembly.
+- [`CSqlTest.java`](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java) — SQL builder syntax and dynamic `Criteria` condition assembly: select/insert/update/delete, join, union, subqueries, aggregate functions, create/truncate/drop, and more.
 
 ### H2 Integration Tests (in-memory, MySQL mode)
 
@@ -790,7 +789,7 @@ Bindings from `@BindPoint` / `DataSourceContext.withDataSource` are stored in a 
 
 ## More Examples
 
-- SQL-generation tests: [CSqlTest.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java), [CriteriaTest.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CriteriaTest.java)
+- SQL-generation tests: [CSqlTest.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/sqltest/CSqlTest.java)
 - H2 integration tests: [EntityDaoImplIT.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/jdbctest/EntityDaoImplIT.java), [JdbcRoutingDataSourceIT.java](https://github.com/SpringStudent/GyJdbc/blob/master/src/test/java/com/gysoft/jdbc/jdbctest/JdbcRoutingDataSourceIT.java)
 - Sample projects:
   - [remote-desktop-control](https://github.com/SpringStudent/remote-desktop-control)
