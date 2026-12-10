@@ -2720,6 +2720,84 @@ public class CSqlTest {
     }
 
     @Test
+    public void tupleInShouldBuildRowValueList() {
+        // 元组 IN：集合元素为行值元组，渲染 IN ((?,?),(?,?))
+        Criteria criteria = new Criteria()
+                .where(new String[]{"a", "b"}, "IN",
+                        Arrays.asList(Arrays.asList(1, 2), new Object[]{3, 4}));
+        Pair<String, Object[]> pair = SqlMakeTools.doCriteria(criteria, new StringBuilder("SELECT * FROM tb_user"));
+        assertEquals("SELECT * FROM tb_user WHERE (a,b) IN((?,?),(?,?))", pair.getFirst());
+        assertArrayEquals(new Object[]{1, 2, 3, 4}, pair.getSecond());
+    }
+
+    @Test
+    public void tupleInShouldAcceptArrayOfTuples() {
+        // 元组 IN：值为元组数组时等价处理
+        Criteria criteria = new Criteria()
+                .where(new String[]{"a", "b"}, "IN", new Object[]{new Object[]{1, 2}, new Object[]{3, 4}});
+        Pair<String, Object[]> pair = SqlMakeTools.doCriteria(criteria, new StringBuilder("SELECT * FROM tb_user"));
+        assertEquals("SELECT * FROM tb_user WHERE (a,b) IN((?,?),(?,?))", pair.getFirst());
+        assertArrayEquals(new Object[]{1, 2, 3, 4}, pair.getSecond());
+    }
+
+    @Test
+    public void tupleNotInShouldBuildRowValueList() {
+        Criteria criteria = new Criteria()
+                .where(new String[]{"a", "b"}, "NOT IN", Arrays.asList(Arrays.asList(1, 2)));
+        Pair<String, Object[]> pair = SqlMakeTools.doCriteria(criteria, new StringBuilder("SELECT * FROM tb_user"));
+        assertEquals("SELECT * FROM tb_user WHERE (a,b) NOT IN((?,?))", pair.getFirst());
+        assertArrayEquals(new Object[]{1, 2}, pair.getSecond());
+    }
+
+    @Test
+    public void tupleInWithSubqueryShouldBuildTupleSubquery() {
+        // 元组 IN (SELECT ...)：与标量子查询一致，包裹在 IN 括号内
+        SQL sub = new SQL().select("x", "y").from("t2").where("flag", "=", 1);
+        SQL sql = new SQL().select("*").from("t1")
+                .where(new String[]{"a", "b"}, "IN", sub);
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        assertEquals("SELECT * FROM t1 WHERE (a,b) IN(SELECT x, y FROM t2 WHERE flag = ?)", pair.getFirst());
+        assertArrayEquals(new Object[]{1}, pair.getSecond());
+    }
+
+    @Test(expected = GyjdbcException.class)
+    public void tupleInWithScalarElementShouldReject() {
+        // 元组 IN 元素不是元组时必须拒绝，不允许静默产错（渲染期校验）
+        Criteria criteria = new Criteria().where(new String[]{"a", "b"}, "IN", Arrays.asList(1, 2));
+        SqlMakeTools.doCriteria(criteria, new StringBuilder("SELECT * FROM tb_user"));
+    }
+
+    @Test(expected = GyjdbcException.class)
+    public void tupleInWithArityMismatchShouldReject() {
+        // 元组 IN 元组长度与列数不一致时必须拒绝（渲染期校验）
+        Criteria criteria = new Criteria().where(new String[]{"a", "b"}, "IN", Arrays.asList(Arrays.asList(1, 2, 3)));
+        SqlMakeTools.doCriteria(criteria, new StringBuilder("SELECT * FROM tb_user"));
+    }
+
+    @Test(expected = GyjdbcException.class)
+    public void tupleInWithScalarValueShouldReject() {
+        // 元组 IN 值为单个值时必须拒绝
+        new Criteria().where(new String[]{"a", "b"}, "IN", 1);
+    }
+
+    @Test(expected = GyjdbcException.class)
+    public void singleColumnInWithTupleElementsShouldReject() {
+        // 单列 IN 元素为元组属于误用（应为元组 IN），必须拒绝（渲染期校验）
+        Criteria criteria = new Criteria().where("id", "IN", Arrays.asList(Arrays.asList(1, 2), Arrays.asList(3, 4)));
+        SqlMakeTools.doCriteria(criteria, new StringBuilder("SELECT * FROM tb_user"));
+    }
+
+    @Test
+    public void singleColumnInWithArrayValueShouldExpandFlatList() {
+        // 单列 IN 值为数组时按集合等价展开，不再把数组对象整体当参数
+        Criteria criteria = new Criteria()
+                .where("id", "IN", new Object[]{1, 2, 3});
+        Pair<String, Object[]> pair = SqlMakeTools.doCriteria(criteria, new StringBuilder("SELECT * FROM tb_user"));
+        assertEquals("SELECT * FROM tb_user WHERE id IN(?,?,?)", pair.getFirst());
+        assertArrayEquals(new Object[]{1, 2, 3}, pair.getSecond());
+    }
+
+    @Test
     public void columnAnnotationWithoutNameShouldFallbackToFieldName() throws Exception {
         // @Column 未指定 name 时应回退使用字段名，避免生成空列名
         Field nickField = ColumnNameEntity.class.getDeclaredField("nickName");

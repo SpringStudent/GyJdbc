@@ -344,23 +344,60 @@ public class SqlMakeTools {
                     Object value = wp.getValue();
                     if ("IN".equals(opt.toUpperCase()) || "NOT IN".equals(opt.toUpperCase())) {
                         wpSql.append(opt).append("(");
-                        if (value instanceof Collection) {
-                            if (CollectionUtils.isNotEmpty(((Collection) value))) {
-                                Iterator iterator = ((Collection) value).iterator();
-                                while (iterator.hasNext()) {
-                                    wpParams.add(iterator.next());
-                                    wpSql.append("?,");
-                                }
-                                wpSql.setLength(wpSql.length() - 1);
-                            } else {
-                                throw new GyjdbcException("in condition collection cannot be empty");
-                            }
-                        } else if (value instanceof SQL) {
+                        if (value instanceof SQL) {
                             SQL inSql = (SQL) value;
                             Pair<String, Object[]> inPair = useSql(inSql);
                             wpSql.append(inPair.getFirst());
                             MixUtils.addAll(wpParams, inPair.getSecond());
+                        } else if (value instanceof Collection || (value != null && value.getClass().isArray())) {
+                            // 统一归一化为元素数组：Collection 与数组（含原始类型数组）等价处理
+                            Object[] elements = value instanceof Collection
+                                    ? ((Collection<?>) value).toArray()
+                                    : MixUtils.toObjectArray(value);
+                            if (elements.length == 0) {
+                                throw new GyjdbcException("in condition collection cannot be empty");
+                            }
+                            if (key.startsWith("(")) {
+                                // 元组 IN：每个元素必须是等长行值元组，渲染 IN ((?,?),(?,?))
+                                int columnCount = tupleColumnCount(key);
+                                for (int i = 0; i < elements.length; i++) {
+                                    Object[] tuple = asTuple(elements[i]);
+                                    if (tuple == null || tuple.length == 0) {
+                                        throw new GyjdbcException(
+                                                "tuple IN requires each element to be a non-empty row-value tuple (Collection/array), but got: " + elements[i]);
+                                    }
+                                    if (tuple.length != columnCount) {
+                                        throw new GyjdbcException(
+                                                "tuple IN arity mismatch: key " + key + " requires " + columnCount
+                                                        + " values per tuple, but got " + tuple.length);
+                                    }
+                                    if (i > 0) {
+                                        wpSql.append(",");
+                                    }
+                                    wpSql.append("(");
+                                    for (Object v : tuple) {
+                                        wpParams.add(v);
+                                        wpSql.append("?,");
+                                    }
+                                    wpSql.setLength(wpSql.length() - 1);
+                                    wpSql.append(")");
+                                }
+                            } else {
+                                for (Object element : elements) {
+                                    if (element instanceof Collection || (element != null && element.getClass().isArray())) {
+                                        throw new GyjdbcException(
+                                                "single-column IN cannot take tuple elements; use where(keys, \"IN\", tuples) for row-value IN");
+                                    }
+                                    wpParams.add(element);
+                                    wpSql.append("?,");
+                                }
+                                wpSql.setLength(wpSql.length() - 1);
+                            }
                         } else {
+                            if (key.startsWith("(")) {
+                                throw new GyjdbcException(
+                                        "tuple IN requires a collection of row-value tuples or a SQL subquery, but got a single value: " + value);
+                            }
                             wpSql.append("?");
                             wpParams.add(value);
                         }
@@ -460,6 +497,32 @@ public class SqlMakeTools {
             }
         }
         return new Pair<>(sql.toString(), params.toArray());
+    }
+
+    /**
+     * 将 IN 的元素转换为行值元组数组；非元组（既不是 Collection 也不是数组）返回 null
+     *
+     * @param element IN 的一个元素
+     * @return Object[] 元组值数组，非元组时为 null
+     */
+    private static Object[] asTuple(Object element) {
+        if (element instanceof Collection) {
+            return ((Collection<?>) element).toArray();
+        }
+        if (element != null && element.getClass().isArray()) {
+            return MixUtils.toObjectArray(element);
+        }
+        return null;
+    }
+
+    /**
+     * 统计元组 key 的列数，如 "(a,b)" → 2。兼容键内空格。
+     *
+     * @param tupleKey 形如 "(a,b)" 的元组 key
+     * @return int 列数
+     */
+    private static int tupleColumnCount(String tupleKey) {
+        return tupleKey.replace("(", "").replace(")", "").split(",").length;
     }
 
 

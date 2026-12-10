@@ -66,7 +66,8 @@ public abstract class AbstractCriteria<S extends AbstractCriteria<S>> implements
         if (keys.length == 1) {
             return this.where(keys[0], opt, value);
         }
-        // 多列（元组）比较：值必须为数组/集合（生成 (a,b) = (?,?)）或 SQL 子查询（生成 (a,b) = (SELECT ...)）
+        // 多列（元组）比较：值必须为数组/集合（生成 (a,b) = (?,?)，IN 时为行值元组列表 (a,b) IN ((?,?),(?,?))）
+        // 或 SQL 子查询（生成 (a,b) = / IN (SELECT ...)）
         if (value == null
                 || !(value instanceof Collection || value instanceof SQL || value.getClass().isArray())) {
             throw new GyjdbcException("multi-column condition requires an array/Collection value or SQL subquery");
