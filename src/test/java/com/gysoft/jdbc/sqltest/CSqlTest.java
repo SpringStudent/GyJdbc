@@ -4108,6 +4108,88 @@ public class CSqlTest {
         assertArrayEquals(first.getSecond(), second.getSecond());
     }
 
+    @Test
+    public void insertSelectWithUnionShouldNotWrapInsertHead() {
+        // MySQL 原生支持 INSERT ... SELECT ... UNION ...；插入头不能加括号，只有后续分支才加
+        SQL head = new SQL().insertInto("tb_member", "name", "age")
+                .select("name", "age").from("tb_member").where("age", ">", 10);
+        head.unionAll().select("orderNo", "memberId").from("tb_order");
+
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(head);
+        assertEquals(
+                "INSERT INTO tb_member (name,age) SELECT name, age FROM tb_member WHERE age > ?"
+                        + " UNION ALL (SELECT orderNo, memberId FROM tb_order)",
+                pair.getFirst());
+        assertArrayEquals(new Object[]{10}, pair.getSecond());
+    }
+
+    @Test
+    public void insertSelectWithJoinAndSubQueryShouldBuild() {
+        // ---------- 一、连接查询 + WHERE 里的 IN 子查询 ----------
+        // INSERT INTO tb_member_log (memberId,orderCnt)
+        // SELECT m.id, COUNT(*)
+        //   FROM tb_member m INNER JOIN tb_order o ON o.memberId = m.id AND o.status = ?
+        //  WHERE m.active = ? AND m.id IN(SELECT memberId FROM tb_order WHERE amount > ?)
+        //  GROUP BY m.id HAVING COUNT(*) > ? ORDER BY m.id DESC LIMIT ?
+        SQL joinWithInSubQuery = new SQL()
+                .insertInto("tb_member_log", "memberId", "orderCnt")
+                .select("m.id", count())
+                .from("tb_member", "m")
+                .innerJoin("tb_order", "o", on -> on.on("o.memberId", "m.id").and("o.status", "PAID"))
+                .where("m.active", true)
+                .in("m.id", new SQL().select("memberId").from("tb_order").where("amount", ">", 100))
+                .groupBy("m.id")
+                .having(count(), ">", 1)
+                .orderBy(Sort.desc("m.id"))
+                .limit(10);
+
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(joinWithInSubQuery);
+        assertEquals(
+                "INSERT INTO tb_member_log (memberId,orderCnt)"
+                        + " SELECT m.id, COUNT(*)"
+                        + " FROM tb_member m"
+                        + " INNER JOIN tb_order o ON o.memberId = m.id AND o.status = ?"
+                        + " WHERE m.active = ? AND m.id IN(SELECT memberId FROM tb_order WHERE amount > ?)"
+                        + " GROUP BY m.id HAVING COUNT(*) > ?"
+                        + " ORDER BY m.id DESC LIMIT ?",
+                pair.getFirst());
+        // 参数顺序：JOIN 的 ON 条件 → WHERE → IN 子查询 → HAVING → LIMIT
+        assertArrayEquals(new Object[]{"PAID", true, 100, 1, 10}, pair.getSecond());
+
+        // ---------- 二、FROM 里的派生表子查询（自带聚合/分组）+ 连接查询 + IN 子查询 ----------
+        // INSERT INTO tb_member_log (memberId,orderCnt,lastAmount)
+        // SELECT t.memberId, t.cnt, o.amount
+        //   FROM (SELECT memberId, COUNT(*) AS cnt FROM tb_order WHERE status = ? GROUP BY memberId) t
+        //  INNER JOIN tb_member m ON m.id = t.memberId
+        //  WHERE m.active = ? AND m.id IN(SELECT id FROM tb_member WHERE age > ?)
+        //  ORDER BY t.cnt DESC LIMIT ?
+        SQL derivedTableJoin = new SQL()
+                .insertInto("tb_member_log", "memberId", "orderCnt", "lastAmount")
+                .select("t.memberId", "t.cnt", "o.amount")
+                .from(new SQL()
+                        .select("memberId", count().as("cnt"))
+                        .from("tb_order")
+                        .where("status", "PAID")
+                        .groupBy("memberId")).as("t")
+                .innerJoin("tb_member", "m", on -> on.on("m.id", "t.memberId"))
+                .where("m.active", true)
+                .in("m.id", new SQL().select("id").from("tb_member").where("age", ">", 18))
+                .orderBy(Sort.desc("t.cnt"))
+                .limit(5);
+
+        pair = SqlMakeTools.useSql(derivedTableJoin);
+        assertEquals(
+                "INSERT INTO tb_member_log (memberId,orderCnt,lastAmount)"
+                        + " SELECT t.memberId, t.cnt, o.amount"
+                        + " FROM(SELECT memberId, COUNT(*) AS cnt FROM tb_order WHERE status = ? GROUP BY memberId)  t"
+                        + " INNER JOIN tb_member m ON m.id = t.memberId"
+                        + " WHERE m.active = ? AND m.id IN(SELECT id FROM tb_member WHERE age > ?)"
+                        + " ORDER BY t.cnt DESC LIMIT ?",
+                pair.getFirst());
+        // 参数顺序：FROM 派生表 → JOIN 的 ON 条件（无参数）→ WHERE → IN 子查询 → LIMIT
+        assertArrayEquals(new Object[]{"PAID", true, 18, 5}, pair.getSecond());
+    }
+
     /**
      * 综合性测试：覆盖 UNION 子查询、全部 JOIN 类型、
      * FieldReference（列引用）、ValueReference（值引用）的组合查询。

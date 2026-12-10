@@ -45,6 +45,20 @@ public class SQLTree {
      * 将整条sql作为表别名
      */
     private String fromAsTable;
+    /**
+     * 该节点是否为 INSERT ... SELECT 的插入头。
+     * <p>插入头作为根节点的第一个分支时不能加括号——{@code (INSERT ...) UNION (...)} 不是合法语法，
+     * 而 MySQL 的 {@code INSERT ... SELECT} 允许 SELECT 部分直接跟 UNION 分支。</p>
+     */
+    private boolean insertHead;
+
+    public boolean isInsertHead() {
+        return insertHead;
+    }
+
+    public void setInsertHead(boolean insertHead) {
+        this.insertHead = insertHead;
+    }
 
     public String getSql() {
         return sql;

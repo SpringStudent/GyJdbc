@@ -883,19 +883,26 @@ public class EntityDaoImplIT extends AbstractJdbcIT {
     }
 
     @Test
-    public void insertWithSqlSelectWithUnionInPipelineThrows() {
-        // INSERT ... SELECT 的 SELECT 部分不支持同一条 pipeline 里的 union：给出可操作的异常，而不是拼出非法 SQL
+    public void insertWithSqlSelectWithUnionInPipeline() {
+        memberDao.save(newMember(1, "a", 10));
+        memberDao.save(newMember(2, "b", 20));
+        orderDao.save(newOrder(1, 1, "NO-1", "1.00", "PAID"));
+
+        // INSERT ... SELECT 的 SELECT 部分可以直接跟 UNION 分支（MySQL 原生语法）：
+        // 渲染成 INSERT INTO ... SELECT ... UNION ALL (SELECT ...)，插入头不能加括号
         // 注意 unionAll() 返回的是 UNION 分支对象，插入头要单独持有引用
         SQL head = new SQL().insertInto(MemberEntity.class, "name", "age")
                 .select("name", "age").from(MemberEntity.class).where("age", ">", 10);
-        head.unionAll().select("name", "age").from(OrderEntity.class);
-        try {
-            memberDao.insertWithSql(head);
-            Assert.fail("INSERT ... SELECT 带 UNION 应抛 GyjdbcException");
-        } catch (GyjdbcException ex) {
-            assertTrue(ex.getMessage(), ex.getMessage().contains("UNION"));
-        }
-        assertEquals(0, memberDao.queryAll().size());
+        head.unionAll().select("orderNo", "memberId").from(OrderEntity.class);
+
+        int inserted = memberDao.insertWithSql(head);
+        // 分支1：age > 10 → (b,20)；分支2：订单 → (NO-1,1)
+        assertEquals(2, inserted);
+        assertEquals(4, memberDao.queryAll().size());
+        // 自增主键的分配顺序不保证与 UNION 分支一致，按业务字段校验
+        MemberEntity fromOrder = memberDao.queryOne(Criteria.newCriteria().where("name", "NO-1"));
+        assertNotNull(fromOrder);
+        assertEquals(Integer.valueOf(1), fromOrder.getAge());
     }
 
     @Test(expected = GyjdbcException.class)

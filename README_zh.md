@@ -793,10 +793,6 @@ new Criteria().like("name", "50\\%\\_off");   // 绑定值：%50\%\_off%
 
 值始终通过 `?` 绑定，这里只关乎 LIKE 语义，与 SQL 注入无关。
 
-### INSERT ... SELECT 一次渲染，不改入参
-
-`insertInto(...).select(...).from(...)` 由渲染器一次性产出 `INSERT INTO t (..) SELECT .. FROM ..`，不再靠临时改写 `sqlType` 变通，因此同一个 `SQL` 对象可以重复渲染、也可以在多线程间共享。注意 `INSERT ... SELECT` 的 SELECT 部分暂不支持在同一条 pipeline 里 `union`，需要先把 union 包成派生表：`from(unionSql, "u")`。
-
 ### 多数据源绑定是线程隔离的
 
 `@BindPoint` / `DataSourceContext.withDataSource` 的绑定存放在 `ThreadLocal` 中，**不会传播到子线程**。在 `@Async`、线程池等异步场景中，子线程无法感知外层绑定，其数据库操作会回退到默认数据源。如需在异步任务内指定数据源，请在子线程内部显式绑定。

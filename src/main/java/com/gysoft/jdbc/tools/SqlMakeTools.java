@@ -25,13 +25,6 @@ public class SqlMakeTools {
                     + "or sql.asTable(\"x\"); MySQL requires every derived table to be aliased";
 
     /**
-     * INSERT ... SELECT 中 SELECT 部分带 UNION 时的错误提示
-     */
-    private static final String INSERT_SELECT_UNION_ERROR =
-            "INSERT ... SELECT does not support UNION in one pipeline; wrap the union in a derived table, "
-                    + "e.g. select(\"*\").from(unionSql, \"u\")";
-
-    /**
      * 根据已渲染的查询生成分页 SQL 和计数 SQL。
      * 仅拆出构建器生成的末尾锁子句，保留子查询内部的锁及原参数顺序。
      *
@@ -558,10 +551,6 @@ public class SqlMakeTools {
         if (!SQL_SELECT.equals(sqlObj.getSqlType()) && !isInsertSelect(sqlObj)) {
             return doSql(sqlObj);
         }
-        if (isInsertSelect(sqlObj) && sqlObj.getSqlPiepline().getSqlNexts().size() > 1) {
-            // 树渲染会把每个 UNION 分支各自加括号，(INSERT ...) UNION (...) 不是合法语法
-            throw new GyjdbcException(INSERT_SELECT_UNION_ERROR);
-        }
         //虚拟出查询的根节点，兼容处理联合查询和子查询
         SQL parentSQL = new SQL().select("*").from(sqlObj);
         SQLTree sqlTree = new SQLTree();
@@ -602,6 +591,8 @@ public class SqlMakeTools {
             //单个sql对象对应的sql和参数组装
             SQL subSql = subSqls.get(i);
             SQLTree cTree = new SQLTree(null, null, new ArrayList<>(), UUID.randomUUID().toString().replace("-", ""), subSql.getUnionType(), subSql.getAsTable(), subSql.getFromAsTable());
+            // 根节点的第一个分支若是 INSERT ... SELECT 的插入头，渲染时不能加括号（见 recurSql）
+            cTree.setInsertHead("0".equals(sqlTree.getId()) && isInsertHeadSql(subSql));
             Pair<String, Object[]> pair = doSql(subSql, cTree);
             cTree.setSql(pair.getFirst());
             cTree.setParams(pair.getSecond());
@@ -839,6 +830,18 @@ public class SqlMakeTools {
     }
 
     /**
+     * 是否为 INSERT/REPLACE 语句（含 INSERT ... SELECT 的插入头）
+     *
+     * @param sqlObj sql 对象
+     * @return boolean true 表示插入类语句
+     */
+    private static boolean isInsertHeadSql(SQL sqlObj) {
+        return SQL_INSERT.equals(sqlObj.getSqlType())
+                || SQL_INSERTIGNORE.equals(sqlObj.getSqlType())
+                || SQL_REPLACE.equals(sqlObj.getSqlType());
+    }
+
+    /**
      * 是否为 INSERT ... SELECT：既没有 values 行、又有 select 字段。
      * <p>此时 SQL 需要一次性渲染成 {@code INSERT INTO t (..) SELECT .. FROM ..}，
      * 而不是由调用方临时改 sqlType 再拼两段。</p>
@@ -847,10 +850,7 @@ public class SqlMakeTools {
      * @return boolean true 表示 INSERT/REPLACE ... SELECT
      */
     private static boolean isInsertSelect(SQL sqlObj) {
-        boolean insertType = SQL_INSERT.equals(sqlObj.getSqlType())
-                || SQL_INSERTIGNORE.equals(sqlObj.getSqlType())
-                || SQL_REPLACE.equals(sqlObj.getSqlType());
-        return insertType
+        return isInsertHeadSql(sqlObj)
                 && CollectionUtils.isEmpty(sqlObj.getInsertValues())
                 && CollectionUtils.isNotEmpty(sqlObj.getSelectFields());
     }
@@ -979,7 +979,13 @@ public class SqlMakeTools {
                 if (i > 0 && StringUtils.isNotEmpty(childNode.getUnionType())) {
                     sqlBuilder.append(" ").append(childNode.getUnionType());
                 }
-                if (hasMultipleChildren || StringUtils.isNotEmpty(childNode.getAsTable()) || hasFromAsTable) {
+                // 插入头不能加括号：(INSERT ...) UNION (...) 不是合法语法，
+                // 而 MySQL 的 INSERT ... SELECT 允许 SELECT 部分直接跟 UNION 分支
+                boolean wrapChild = (hasMultipleChildren
+                        || StringUtils.isNotEmpty(childNode.getAsTable())
+                        || hasFromAsTable)
+                        && !childNode.isInsertHead();
+                if (wrapChild) {
                     sqlBuilder.append(" (");
                 }
                 // 递归处理子节点
@@ -995,7 +1001,7 @@ public class SqlMakeTools {
                         Collections.addAll(paramsList, childNode.getParams());
                     }
                 }
-                if (hasMultipleChildren || StringUtils.isNotEmpty(childNode.getAsTable()) || hasFromAsTable) {
+                if (wrapChild) {
                     sqlBuilder.append(")");
                 }
                 if (StringUtils.isNotEmpty(childNode.getAsTable()) && StringUtils.isEmpty(sqlTree.getFromAsTable())) {

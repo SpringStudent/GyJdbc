@@ -796,10 +796,6 @@ new Criteria().like("name", "50\\%\\_off");   // bound value: %50\%\_off%
 
 Values are always bound as `?` parameters — this is about LIKE semantics only, not SQL injection.
 
-### INSERT ... SELECT Renders in One Pass
-
-`insertInto(...).select(...).from(...)` is rendered as a single `INSERT INTO t (..) SELECT .. FROM ..`; the builder no longer flips `sqlType` behind the scenes, so the same `SQL` object can be rendered repeatedly and shared across threads. Note that the SELECT part of `INSERT ... SELECT` does not support `union` in the same pipeline — wrap it in a derived table instead: `from(unionSql, "u")`.
-
 ### Data-Source Binding Is Thread-Local
 
 Bindings from `@BindPoint` / `DataSourceContext.withDataSource` are stored in a `ThreadLocal` and are **not propagated to child threads**. In async scenarios (`@Async`, thread pools), a child thread cannot see the outer binding and its DB operations fall back to the default data source. To target a data source inside an async task, bind explicitly within the child thread.
