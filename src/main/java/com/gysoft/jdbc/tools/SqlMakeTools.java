@@ -18,13 +18,6 @@ import static com.gysoft.jdbc.dao.EntityDao.*;
 public class SqlMakeTools {
 
     /**
-     * FROM 子句里的派生表缺少别名时的错误提示
-     */
-    private static final String DERIVED_TABLE_ALIAS_ERROR =
-            "derived table (subquery) in FROM must have an alias, use from(sql, \"x\"), from(sql).as(\"x\") "
-                    + "or sql.asTable(\"x\"); MySQL requires every derived table to be aliased";
-
-    /**
      * 根据已渲染的查询生成分页 SQL 和计数 SQL。
      * 仅拆出构建器生成的末尾锁子句，保留子查询内部的锁及原参数顺序。
      *
@@ -895,7 +888,6 @@ public class SqlMakeTools {
         sql.setLength(sql.length() - 2);
         // 存在 FROM 来源(表名或 from 子查询)才拼接 FROM,支持 SELECT 1 这类无表查询(MySQL 合法语法)
         if (StringUtils.isNotEmpty(sqlObj.getTbName()) || CollectionUtils.isNotEmpty(sqlObj.getSubSqls())) {
-            checkDerivedTableAlias(sqlObj);
             if (sqlTree != null) {
                 // 记录实际渲染位置和参数数量，避免再次递归渲染 SELECT 子查询。
                 sqlTree.setFromIndex(sql.length() + 1);
@@ -909,25 +901,6 @@ public class SqlMakeTools {
                 sql.append(" " + sqlObj.getAliasName());
             }
         }
-    }
-
-    /**
-     * 校验 FROM 后的派生表（from 子查询）必须带别名。
-     * <p>MySQL 要求每个派生表都有别名（错误 1248），而 H2 容忍缺省，容易在本地测试里漏掉。
-     * 与 {@link Joins.With#as(String)} 对 JOIN 派生表的校验保持一致，在渲染期统一拦截。</p>
-     *
-     * @param sqlObj sql 对象
-     */
-    private static void checkDerivedTableAlias(SQL sqlObj) {
-        if (CollectionUtils.isEmpty(sqlObj.getSubSqls())) {
-            return;
-        }
-        if (StringUtils.isNotEmpty(sqlObj.getAliasName())
-                || StringUtils.isNotEmpty(sqlObj.getFromAsTable())
-                || StringUtils.isNotEmpty(sqlObj.getSubSqls().get(0).getAsTable())) {
-            return;
-        }
-        throw new GyjdbcException(DERIVED_TABLE_ALIAS_ERROR);
     }
 
     /**

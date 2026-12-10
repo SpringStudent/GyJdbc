@@ -469,10 +469,10 @@ new SQL()
 
 ### 嵌套子查询
 
-每个 `from` 子查询（派生表）都必须带别名，用 `from(sql, "x")`、`.as("x")` 或 `sql.asTable("x")` 任一方式标注；缺别名会在渲染期直接抛 `GyjdbcException`（MySQL 会报 1248 `Every derived table must have its own alias`，H2 则静默通过，容易在本地测试里漏掉）。
+`from` 子查询（派生表）按 MySQL 要求需要带别名，用 `from(sql, "x")`、`.as("x")` 或 `sql.asTable("x")` 任一方式标注即可。框架不做强制校验：缺别名时 MySQL 会报 1248 `Every derived table must have its own alias`，而 H2 会静默通过，本地测试容易漏掉，写的时候留意一下。
 
 ```java
-// complex nest select sql is ok —— 逐层用 asTable 标注派生表别名
+// complex nest select sql is ok —— 逐层用 asTable 标注派生表别名（MySQL 要求）
 new SQL().select("*").from(
         new SQL().select("a.*").from(
                 new SQL().select("b.*").from(

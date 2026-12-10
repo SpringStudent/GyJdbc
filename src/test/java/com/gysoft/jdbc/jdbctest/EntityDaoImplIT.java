@@ -868,21 +868,6 @@ public class EntityDaoImplIT extends AbstractJdbcIT {
     }
 
     @Test
-    public void insertWithSqlSelectWithoutAliasThrows() {
-        // from 子查询缺别名：渲染期就该报错，而不是把非法 SQL 丢给数据库
-        try {
-            memberDao.insertWithSql(
-                    new SQL().insertInto(MemberEntity.class, "name", "age")
-                            .select("name", "age")
-                            .from(new SQL().select("name", "age").from(MemberEntity.class)));
-            Assert.fail("派生表缺少别名时应抛 GyjdbcException");
-        } catch (GyjdbcException ex) {
-            assertTrue(ex.getMessage(), ex.getMessage().contains("must have an alias"));
-        }
-        assertEquals(0, memberDao.queryAll().size());
-    }
-
-    @Test
     public void insertWithSqlSelectWithUnionInPipeline() {
         memberDao.save(newMember(1, "a", 10));
         memberDao.save(newMember(2, "b", 20));

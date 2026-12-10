@@ -469,10 +469,10 @@ new SQL()
 
 ### Nested Subqueries
 
-Every `from` subquery (derived table) must carry an alias — use `from(sql, "x")`, `.as("x")` or `sql.asTable("x")`. A missing alias throws `GyjdbcException` at render time (MySQL reports 1248 `Every derived table must have its own alias`, while H2 silently accepts it, which is easy to miss in local tests).
+MySQL requires every `from` subquery (derived table) to carry an alias — use `from(sql, "x")`, `.as("x")` or `sql.asTable("x")`. The framework does not enforce it: a missing alias makes MySQL report 1248 `Every derived table must have its own alias`, while H2 silently accepts it, so it is easy to miss in local tests.
 
 ```java
-// complex nest select sql is ok — alias each derived table via asTable
+// complex nest select sql is ok — alias each derived table via asTable (required by MySQL)
 new SQL().select("*").from(
         new SQL().select("a.*").from(
                 new SQL().select("b.*").from(
