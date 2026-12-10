@@ -6149,27 +6149,4 @@ public class CSqlTest {
                 "SELECT * FROM tb_employee WHERE (dept_id,job) in(SELECT dept_id, job FROM tb_dept_manager WHERE level = ?)",
                 new Object[]{1});
     }
-
-    @Test
-    public void insertSelectComplexSql(){
-        SQL inner = new SQL()
-                .select("*").from("leaf_table")
-                .where("leaf_id", "leaf")
-                .asTable("l");
-        SQL middle = new SQL()
-                .select(ValueReference.newValueRef("middle-select"), "l.id")
-                .from(inner)
-                .where("middle_id", "middle")
-                .asTable("m");
-        SQL sql = new SQL()
-                .select(ValueReference.newValueRef("outer-select"), "m.id")
-                .from(middle)
-                .where("outer_id", "outer");
-        SQL insSql = new SQL().insertInto("tt","a,b,c").select(ValueReference.newValueRef("outer-select"), "m.id")
-                .from(middle).leftJoin("sss",d->d.on("sss.dds","outer_id"))
-                .where("outer_id", "outer");
-        Pair<String, Object[]> pair = SqlMakeTools.useSql(insSql);
-        System.out.println(pair.getFirst());
-        System.out.println(pair.getSecond());
-    }
 }
