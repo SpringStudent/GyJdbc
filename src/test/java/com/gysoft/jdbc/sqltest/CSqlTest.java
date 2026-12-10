@@ -3352,6 +3352,59 @@ public class CSqlTest {
     }
 
     @Test
+    public void fromAsTableShouldOverrideSubqueryAsTableToAvoidDuplicateAlias() {
+        // 子 SQL 自带 asTable("x")，父查询又用 from(sub, "y") 指定本次嵌入别名：
+        // 本次嵌入的别名优先，asTable 让位，避免出现 "x y" 双别名坏 SQL
+        SQL sub = new SQL().select("id").from("t2").where("flag", 1).asTable("x");
+        SQL sql = new SQL().select("*").from(sub, "y").where("y.id", ">", 1);
+
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+
+        assertEquals("SELECT * FROM( (SELECT id FROM t2 WHERE flag = ?) y )  WHERE y.id > ?", pair.getFirst());
+        assertArrayEquals(new Object[]{1, 1}, pair.getSecond());
+    }
+
+    @Test
+    public void reusedSubqueryShouldRenderIndependentAliasesPerEmbedding() {
+        // 同一子查询对象复用于两个父查询，各自通过 from(SQL, alias) 差异化命名，互不影响
+        SQL sub = new SQL().select("id").from("t2").where("flag", 1).asTable("x");
+        SQL first = new SQL().select("a.id").from(sub, "a").where("a.id", ">", 1);
+        SQL second = new SQL().select("b.id").from(sub, "b").where("b.id", "<", 9);
+
+        Pair<String, Object[]> firstPair = SqlMakeTools.useSql(first);
+        Pair<String, Object[]> secondPair = SqlMakeTools.useSql(second);
+
+        assertEquals("SELECT a.id FROM( (SELECT id FROM t2 WHERE flag = ?) a )  WHERE a.id > ?", firstPair.getFirst());
+        assertArrayEquals(new Object[]{1, 1}, firstPair.getSecond());
+        assertEquals("SELECT b.id FROM( (SELECT id FROM t2 WHERE flag = ?) b )  WHERE b.id < ?", secondPair.getFirst());
+        assertArrayEquals(new Object[]{1, 9}, secondPair.getSecond());
+    }
+
+    @Test
+    public void joinWithAsTableSubquerySameAliasIsIdempotent() {
+        // 子 SQL 已通过 asTable 自带别名，join 层再 as 同名别名应幂等跳过，不产生双别名
+        SQL sub = new SQL().select("uid", "max(mtime) mt").from("log").groupBy("uid").asTable("g");
+        SQL sql = new SQL().select("u.name", "g.mt")
+                .from("user", "u")
+                .innerJoin(Joins.joinWith(sub).as("g").on("u.id", "g.uid"))
+                .where("u.age", ">", 18);
+
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+
+        assertEquals("SELECT u.name, g.mt FROM user u INNER JOIN ((SELECT uid, max(mtime) mt FROM log GROUP BY uid) g) ON u.id = g.uid WHERE u.age > ?", pair.getFirst());
+        assertArrayEquals(new Object[]{18}, pair.getSecond());
+    }
+
+    @Test(expected = GyjdbcException.class)
+    public void joinWithAsTableSubqueryDifferentAliasThrows() {
+        // 子 SQL 已自带 asTable 别名时，join 层再追加不同别名属于误用，直接抛错
+        SQL sub = new SQL().select("uid").from("log").groupBy("uid").asTable("g");
+        new SQL().select("u.name", "g.mt")
+                .from("user", "u")
+                .innerJoin(Joins.joinWith(sub).as("g2").on("u.id", "g.uid"));
+    }
+
+    @Test
     public void emptySelectShouldThrowClearException() {
         try {
             SqlMakeTools.useSql(new SQL().select().from("tb_user"));

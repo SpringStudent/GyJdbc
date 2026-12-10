@@ -386,6 +386,15 @@ public class SQL extends AbstractCriteria<SQL> {
         return this;
     }
 
+    /**
+     * 为该 SQL 作为派生表/子查询时指定默认别名。
+     * <p>别名优先级：本次嵌入处显式指定的别名（如 {@link #from(SQL, String)}）高于
+     * 对象自带的 asTable；两者并存时 asTable 让位，不会产生双别名。
+     * 注意别名保存在对象上，同一 SQL 对象以不同别名嵌入多处时，请使用 from(SQL, alias)。</p>
+     *
+     * @param aliasName 别名
+     * @return this
+     */
     public SQL asTable(String aliasName) {
         this.asTable = aliasName;
         return this;

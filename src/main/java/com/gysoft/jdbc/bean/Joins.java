@@ -31,6 +31,11 @@ public class Joins {
      */
     private boolean hasAlias;
 
+    /**
+     * 子 SQL 自带的派生表别名（来自 asTable），用于 as(alias) 冲突校验
+     */
+    private String embeddedAlias;
+
     public abstract class BaseJoin {
 
         public void setJoinType(JoinType joinType) {
@@ -61,6 +66,7 @@ public class Joins {
             copy.joinType = joinType;
             copy.derivedTable = derivedTable;
             copy.hasAlias = hasAlias;
+            copy.embeddedAlias = embeddedAlias;
             for (CriteriaProxy proxy : criteriaProxys) {
                 CriteriaProxy copiedProxy = new CriteriaProxy();
                 copiedProxy.setWhereParamsIndex(proxy.getWhereParamsIndex());
@@ -90,6 +96,15 @@ public class Joins {
     public class With extends BaseJoin {
         public As as(String aliasName) {
             if (!StringUtils.isEmpty(aliasName)) {
+                // 子 SQL 已通过 asTable 自带别名时，本次不能再追加别名：
+                // 同名幂等跳过；异名属于误用（已渲染进 SQL 的别名无法安全剥离），抛错并提示替代方案
+                if (StringUtils.isNotEmpty(embeddedAlias)) {
+                    if (embeddedAlias.equals(aliasName)) {
+                        return getAs();
+                    }
+                    throw new GyjdbcException(String.format(
+                            DERIVED_TABLE_ALIAS_CONFLICT, embeddedAlias, aliasName));
+                }
                 joinSql.append(" ").append(aliasName);
                 hasAlias = true;
             }
@@ -192,6 +207,13 @@ public class Joins {
             "derived table (subquery) join must have an alias, use join(...).as(\"x\") or the overload with an alias parameter";
 
     /**
+     * 子查询已通过 asTable 自带别名，又尝试 as(alias) 追加不同别名时的错误提示
+     */
+    private static final String DERIVED_TABLE_ALIAS_CONFLICT =
+            "derived table (subquery) already has alias '%s' from asTable(...); cannot append a different alias '%s'. "
+                    + "Use from(SQL, alias) for a per-embedding alias, or keep the asTable alias as-is";
+
+    /**
      * 校验当前连接类型允许 ON 条件。
      */
     private void assertOnAllowed() {
@@ -231,6 +253,7 @@ public class Joins {
         // asTable 已在子查询内提供派生表别名，无需再走 join 层的 as() 追加
         if (StringUtils.isNotEmpty(sql.getAsTable())) {
             this.hasAlias = true;
+            this.embeddedAlias = sql.getAsTable();
         }
         CriteriaProxy criteriaProxy = new CriteriaProxy();
         criteriaProxy.setWhereParamsIndex(-1);

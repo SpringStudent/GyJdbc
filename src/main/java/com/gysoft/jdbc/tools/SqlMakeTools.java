@@ -861,7 +861,8 @@ public class SqlMakeTools {
                 if (hasMultipleChildren || StringUtils.isNotEmpty(childNode.getAsTable()) || hasFromAsTable) {
                     sqlBuilder.append(")");
                 }
-                if (StringUtils.isNotEmpty(childNode.getAsTable())) {
+                if (StringUtils.isNotEmpty(childNode.getAsTable()) && StringUtils.isEmpty(sqlTree.getFromAsTable())) {
+                    // 父节点已通过 from(SQL, alias) 指定本次嵌入的别名时，子 SQL 自带的 asTable 让位，避免双别名
                     sqlBuilder.append(" ").append(childNode.getAsTable());
                 }
             }
