@@ -30,3 +30,12 @@
 
 - 用户纠正：锁分页测试应放入 EntityDaoImplIT，不另建 PagingLockIT。
 - 规则：本项目新增 DAO 集成测试优先扩展 EntityDaoImplIT，相关辅助代码一并放入，避免为单个功能另建测试类。
+
+## L6 语句类型守卫必须给多阶段渲染流程留白名单（2026-12-10）
+
+- 现象：A1 修复最初的设想是「非 SELECT 且 subSqls 非空一律 fail fast」，但 CREATE + select + from(SQL)
+  是合法两阶段流程（createWithSql 先渲染 CREATE，再转 INSERT 渲染 select 部分），一刀切会误杀
+  `useSqlShouldBuildComplexCreateSql` 等既有用例。
+- 规则：给 doSql/useSql 加语句类型守卫前，先枚举该类型的所有合法渲染路径（尤其 CREATE→INSERT 这类
+  延迟渲染），守卫只拦「确无合法语法对应」的组合（UPDATE/DELETE + from(SQL)），并跑全量测试验证白名单。
+- 附带：渲染期守卫优于调用期守卫——与 from()/update() 的调用顺序无关，先 from(SQL) 后 update() 也能拦住。

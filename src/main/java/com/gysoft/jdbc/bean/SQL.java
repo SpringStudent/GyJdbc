@@ -117,6 +117,11 @@ public class SQL extends AbstractCriteria<SQL> {
         return new SQL(id);
     }
 
+    /**
+     * 将子查询作为派生表嵌入 FROM，仅 SELECT / INSERT ... SELECT 支持渲染。
+     * <p>与 from(table) 互斥：同一 SQL 混用两种 FROM 来源会在渲染时抛 {@link GyjdbcException}；
+     * UPDATE/DELETE 携带 from(SQL) 同样在渲染时抛错（MySQL 不支持该语法，静默丢弃会改变语句语义）。</p>
+     */
     public SQL from(SQL... cc) {
         for (SQL c : cc) {
             c.getSqlPiepline().getSqlNexts().forEach(sqlNext -> {

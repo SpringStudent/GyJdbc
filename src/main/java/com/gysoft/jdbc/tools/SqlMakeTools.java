@@ -608,6 +608,13 @@ public class SqlMakeTools {
     }
 
     private static Pair<String, Object[]> doSql(SQL sqlObj, SQLTree sqlTree) {
+        // from(SQL) 派生表仅 SELECT / INSERT ... SELECT 会经 SQLTree 渲染；UPDATE/DELETE 若静默丢弃
+        // 子查询会改变语句语义（DELETE 退化为无条件全表删除），一律 fail fast。
+        // 注意 CREATE 不能拦截：CREATE ... SELECT 的 select 部分由 createWithSql 转 INSERT 后渲染
+        if (CollectionUtils.isNotEmpty(sqlObj.getSubSqls())
+                && (EntityDao.SQL_UPDATE.equals(sqlObj.getSqlType()) || EntityDao.SQL_DELETE.equals(sqlObj.getSqlType()))) {
+            throw new GyjdbcException("from(SQL) is not supported in UPDATE/DELETE; use a join or a WHERE subquery instead");
+        }
         //先拼接基础查询
         Pair<String, Object[]> pair;
         List<Object> params = new ArrayList<>();
@@ -886,6 +893,11 @@ public class SqlMakeTools {
             }
         }
         sql.setLength(sql.length() - 2);
+        // from(table) 与 from(SQL) 互斥：混用时渲染会把物理表名降级为派生表别名，静默查错表。
+        // SELECT 与 INSERT ... SELECT 共用本方法，两条路径一并拦截
+        if (StringUtils.isNotEmpty(sqlObj.getTbName()) && CollectionUtils.isNotEmpty(sqlObj.getSubSqls())) {
+            throw new GyjdbcException("from(table) and from(SQL) cannot be mixed on the same SQL; use a single FROM source or join the derived table instead");
+        }
         // 存在 FROM 来源(表名或 from 子查询)才拼接 FROM,支持 SELECT 1 这类无表查询(MySQL 合法语法)
         if (StringUtils.isNotEmpty(sqlObj.getTbName()) || CollectionUtils.isNotEmpty(sqlObj.getSubSqls())) {
             if (sqlTree != null) {

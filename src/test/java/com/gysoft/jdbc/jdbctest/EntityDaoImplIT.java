@@ -560,6 +560,21 @@ public class EntityDaoImplIT extends AbstractJdbcIT {
     }
 
     @Test
+    public void deleteWithSqlFromSubQueryShouldThrowAndKeepRows() {
+        // A1 数据丢失回归：DELETE + from(SQL) 原实现静默丢弃子查询条件 → 无条件全表删除。
+        // 修复后必须在执行前抛错，已有数据不受影响
+        memberDao.save(newMember(1, "a", 10));
+        SQL sub = new SQL().select("memberId").from(OrderEntity.class).where("status", "PAID");
+        try {
+            memberDao.deleteWithSql(new SQL().delete().from(MemberEntity.class).from(sub));
+            fail("deleteWithSql with from(SQL) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("not supported in UPDATE/DELETE"));
+        }
+        assertEquals(1, memberDao.queryAll().size());
+    }
+
+    @Test
     public void updateWithSqlShouldExecuteNestedFunctionsInSet() {
         memberDao.save(newMember(1, "  alice  ", 20));
         memberDao.save(newMember(2, "bob", 30));

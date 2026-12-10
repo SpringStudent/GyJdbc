@@ -3330,6 +3330,134 @@ public class CSqlTest {
         }
     }
 
+    // ==================== from() 来源互斥与语句类型守卫（A1/A2） ====================
+
+    @Test
+    public void updateWithFromSubQueryShouldThrow() {
+        // UPDATE 不支持 from(SQL) 派生表：静默丢弃子查询会改变语句语义，必须 fail fast
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().update("a").set("n", 1).from(sub));
+            fail("UPDATE with from(SQL) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("not supported in UPDATE/DELETE"));
+        }
+    }
+
+    @Test
+    public void deleteWithFromSubQueryShouldThrow() {
+        // DELETE + from(SQL)：原实现静默丢弃子查询及其条件，退化为无条件全表删除
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().delete().from("a").from(sub));
+            fail("DELETE with from(SQL) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("not supported in UPDATE/DELETE"));
+        }
+    }
+
+    @Test
+    public void deleteWithOnlyFromSubQueryShouldThrow() {
+        // 只有 from(SQL) 没有物理表同样拦截，避免渲染出 DELETE FROM 空表名
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().delete().from(sub));
+            fail("DELETE with only from(SQL) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("not supported in UPDATE/DELETE"));
+        }
+    }
+
+    @Test
+    public void fromSubQueryBeforeUpdateTypeShouldThrow() {
+        // 先 from(SQL) 后 update()：守卫在渲染期生效，与调用顺序无关
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        SQL sql = new SQL().from(sub).update("a").set("n", 1);
+        try {
+            SqlMakeTools.useSql(sql);
+            fail("from(SQL) before update() should still throw at render");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("not supported in UPDATE/DELETE"));
+        }
+    }
+
+    @Test
+    public void fromTableThenFromSubQueryShouldThrow() {
+        // A2：from(table) + from(SQL) 混用会把物理表名降级为派生表别名，静默查错表
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().select("*").from("a").from(sub));
+            fail("from(table) + from(SQL) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("cannot be mixed"));
+        }
+    }
+
+    @Test
+    public void fromSubQueryThenFromTableShouldThrow() {
+        // 反向调用顺序同样拦截
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().select("*").from(sub).from("a"));
+            fail("from(SQL) + from(table) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("cannot be mixed"));
+        }
+    }
+
+    @Test
+    public void fromTableWithAliasThenFromSubQueryShouldThrow() {
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().select("*").from("a", "x").from(sub));
+            fail("from(table,alias) + from(SQL) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("cannot be mixed"));
+        }
+    }
+
+    @Test
+    public void fromSubQueryWithFromAliasThenFromTableShouldThrow() {
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().select("*").from(sub, "t").from("a"));
+            fail("from(SQL,alias) + from(table) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("cannot be mixed"));
+        }
+    }
+
+    @Test
+    public void fromClassThenFromSubQueryShouldThrow() {
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().select("*").from(Role.class).from(sub));
+            fail("from(Class) + from(SQL) should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("cannot be mixed"));
+        }
+    }
+
+    @Test
+    public void insertSelectWithMixedFromShouldThrow() {
+        // INSERT ... SELECT 与 SELECT 共用 appendSelectPart，混用同样拦截
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        try {
+            SqlMakeTools.useSql(new SQL().insertInto("t", "id").select("id").from("a").from(sub));
+            fail("INSERT ... SELECT with mixed FROM should throw GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage().contains("cannot be mixed"));
+        }
+    }
+
+    @Test
+    public void pureDerivedFromShouldStillRenderAfterMixGuard() {
+        // 守卫只拦混用：纯派生表 FROM（带别名）不受影响
+        SQL sub = new SQL().select("id").from("b").where("x", 1);
+        assertSqlAndParams(new SQL().select("*").from(sub, "t"),
+                "SELECT * FROM( (SELECT id FROM b WHERE x = ?) t )", new Object[]{1});
+    }
+
     @Test
     public void whereWithEmptyStringArrayShouldThrowException() {
         try {
