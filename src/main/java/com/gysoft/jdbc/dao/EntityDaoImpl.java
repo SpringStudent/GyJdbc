@@ -526,69 +526,60 @@ public class EntityDaoImpl<T, Id extends Serializable> implements EntityDao<T, I
     @Override
     @Transactional
     public int insertWithSql(SQL sql) {
-        String originTbName = sql.tableName();
-        String originSqlType = sql.getSqlType();
-        try {
-            sql.changeTableName(sql.getInsert().getFirst());
-            Pair<String, Object[]> baseInsertPair = SqlMakeTools.useSql(sql);
-            String baseInsertSql = baseInsertPair.getFirst();
-            List<Object[]> params = sql.getInsertValues();
-            List<Pair> kvs = sql.getKvs();
-            int res = 0;
-            if (CollectionUtils.isNotEmpty(params)) {
-                int colCount = params.get(0).length;
-                String rowPlaceholder = "(" + String.join(",", Collections.nCopies(colCount, "?")) + ")";
-                List<Object[]>[] batchs = MixUtils.slice(params, BATCH_PAGE_SIZE);
-                for (List<Object[]> batch : batchs) {
-                    List<Object> paramList = new ArrayList<>();
-                    StringBuilder tempInsertSql = new StringBuilder(baseInsertSql);
-                    tempInsertSql.append(" VALUES ");
-                    // APPEND (?,?)
-                    for (int i = 0; i < batch.size(); i++) {
-                        Object[] param = batch.get(i);
-                        if (param.length != colCount) {
-                            throw new GyjdbcException("Param length not match");
-                        }
-                        tempInsertSql.append(rowPlaceholder);
-                        if (i < batch.size() - 1) {
-                            tempInsertSql.append(",");
-                        }
-                        Collections.addAll(paramList, param);
-                    }
-                    // ON DUPLICATE KEY UPDATE（仅普通 INSERT 支持：REPLACE 追加该子句会语法错误，INSERT IGNORE 追加则被静默忽略）
-                    if (CollectionUtils.isNotEmpty(kvs) && EntityDao.SQL_INSERT.equals(sql.getSqlType())) {
-                        tempInsertSql.append(" ON DUPLICATE KEY UPDATE ");
-                        for (int i = 0; i < kvs.size(); i++) {
-                            Pair p = kvs.get(i);
-                            if (p.getSecond() instanceof FieldReference) {
-                                FieldReference fieldRef = (FieldReference) p.getSecond();
-                                tempInsertSql.append(p.getFirst()).append(" = ").append(fieldRef.getField());
-                            } else {
-                                tempInsertSql.append(p.getFirst()).append(" = ?");
-                                paramList.add(p.getSecond());
-                            }
-                            if (i < kvs.size() - 1) {
-                                tempInsertSql.append(", ");
-                            }
-                        }
-                    }
-                    Object[] finalParams = paramList.toArray();
-                    res += jdbcTemplate.update(tempInsertSql.toString(), finalParams);
-                }
-            } else if (CollectionUtils.isNotEmpty(sql.getSelectFields())) {
-                //insert...select...
-                sql.changeSqlType(EntityDao.SQL_SELECT);
-                sql.changeTableName(originTbName);
-                Pair<String, Object[]> selectPair = SqlMakeTools.useSql(sql);
-                String finalSql = baseInsertSql + " " + selectPair.getFirst();
-                Object[] finalParams = selectPair.getSecond();
-                res = jdbcTemplate.update(finalSql, finalParams);
+        // 一次渲染拿到完整 SQL：INSERT ... SELECT 由 SqlMakeTools 直接产出，
+        // 不再靠 changeSqlType/changeTableName 变通，也就不必回滚入参 SQL 对象的状态
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
+        String baseInsertSql = pair.getFirst();
+        List<Object[]> params = sql.getInsertValues();
+        if (CollectionUtils.isEmpty(params)) {
+            if (CollectionUtils.isEmpty(sql.getSelectFields())) {
+                // 既无 values 也无 select：保持原有语义，不执行任何语句
+                return 0;
             }
-            return res;
-        } finally {
-            sql.changeTableName(originTbName);
-            sql.changeSqlType(originSqlType);
+            // INSERT ... SELECT，参数随 SQL 一起渲染
+            return jdbcTemplate.update(baseInsertSql, pair.getSecond());
         }
+        List<Pair> kvs = sql.getKvs();
+        int colCount = params.get(0).length;
+        String rowPlaceholder = "(" + String.join(",", Collections.nCopies(colCount, "?")) + ")";
+        List<Object[]>[] batchs = MixUtils.slice(params, BATCH_PAGE_SIZE);
+        int res = 0;
+        for (List<Object[]> batch : batchs) {
+            List<Object> paramList = new ArrayList<>();
+            StringBuilder tempInsertSql = new StringBuilder(baseInsertSql);
+            tempInsertSql.append(" VALUES ");
+            // APPEND (?,?)
+            for (int i = 0; i < batch.size(); i++) {
+                Object[] param = batch.get(i);
+                if (param.length != colCount) {
+                    throw new GyjdbcException("Param length not match");
+                }
+                tempInsertSql.append(rowPlaceholder);
+                if (i < batch.size() - 1) {
+                    tempInsertSql.append(",");
+                }
+                Collections.addAll(paramList, param);
+            }
+            // ON DUPLICATE KEY UPDATE（仅普通 INSERT 支持：REPLACE 追加该子句会语法错误，INSERT IGNORE 追加则被静默忽略）
+            if (CollectionUtils.isNotEmpty(kvs) && EntityDao.SQL_INSERT.equals(sql.getSqlType())) {
+                tempInsertSql.append(" ON DUPLICATE KEY UPDATE ");
+                for (int i = 0; i < kvs.size(); i++) {
+                    Pair p = kvs.get(i);
+                    if (p.getSecond() instanceof FieldReference) {
+                        FieldReference fieldRef = (FieldReference) p.getSecond();
+                        tempInsertSql.append(p.getFirst()).append(" = ").append(fieldRef.getField());
+                    } else {
+                        tempInsertSql.append(p.getFirst()).append(" = ?");
+                        paramList.add(p.getSecond());
+                    }
+                    if (i < kvs.size() - 1) {
+                        tempInsertSql.append(", ");
+                    }
+                }
+            }
+            res += jdbcTemplate.update(tempInsertSql.toString(), paramList.toArray());
+        }
+        return res;
     }
 
     /**

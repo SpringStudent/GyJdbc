@@ -16,6 +16,21 @@ import static com.gysoft.jdbc.dao.EntityDao.*;
  * @author 周宁
  */
 public class SqlMakeTools {
+
+    /**
+     * FROM 子句里的派生表缺少别名时的错误提示
+     */
+    private static final String DERIVED_TABLE_ALIAS_ERROR =
+            "derived table (subquery) in FROM must have an alias, use from(sql, \"x\"), from(sql).as(\"x\") "
+                    + "or sql.asTable(\"x\"); MySQL requires every derived table to be aliased";
+
+    /**
+     * INSERT ... SELECT 中 SELECT 部分带 UNION 时的错误提示
+     */
+    private static final String INSERT_SELECT_UNION_ERROR =
+            "INSERT ... SELECT does not support UNION in one pipeline; wrap the union in a derived table, "
+                    + "e.g. select(\"*\").from(unionSql, \"u\")";
+
     /**
      * 根据已渲染的查询生成分页 SQL 和计数 SQL。
      * 仅拆出构建器生成的末尾锁子句，保留子查询内部的锁及原参数顺序。
@@ -539,35 +554,38 @@ public class SqlMakeTools {
     }
 
     private static Pair<String, Object[]> useSql(SQL sqlObj, boolean selectField) {
-        //只有查询语句才需要虚拟查询树，其他场景不需要
-        if (!SQL_SELECT.equals(sqlObj.getSqlType())) {
+        //只有查询语句（含 INSERT ... SELECT 的 SELECT 部分）才需要虚拟查询树，其他场景不需要
+        if (!SQL_SELECT.equals(sqlObj.getSqlType()) && !isInsertSelect(sqlObj)) {
             return doSql(sqlObj);
-        } else {
-            //虚拟出查询的根节点，兼容处理联合查询和子查询
-            SQL parentSQL = new SQL().select("*").from(sqlObj);
-            SQLTree sqlTree = new SQLTree();
-            sqlTree.setId("0");
-            sqlTree.setParams(new Object[]{});
-            sqlTree.setSql(" FROM ");
-            sqlTree.setChilds(new ArrayList<>());
-            //递归组装SQL树
-            buildSQLTree(parentSQL, sqlTree);
-            if (selectField) {
-                // 字段别名由 SELECT 层追加，不能夹在 UNION 分支之间。
-                for (SQLTree child : sqlTree.getChilds()) {
-                    child.setAsTable(null);
-                }
-            }
-            //递归SQL树获取真正的sql和参数
-            Pair<String, Object[]> pair = recurSql(sqlTree, new Pair<>("", new Object[]{}));
-            String parentSql = pair.getFirst().trim();
-            //非联合查询sql语句不必保留左右两侧括号
-            if (sqlObj.getSqlPiepline().getSqlNexts().size() <= 1 && parentSql.startsWith("(") && parentSql.endsWith(")")) {
-                parentSql = parentSql.substring(1, parentSql.length() - 1).trim();
-            }
-            pair.setFirst(parentSql);
-            return pair;
         }
+        if (isInsertSelect(sqlObj) && sqlObj.getSqlPiepline().getSqlNexts().size() > 1) {
+            // 树渲染会把每个 UNION 分支各自加括号，(INSERT ...) UNION (...) 不是合法语法
+            throw new GyjdbcException(INSERT_SELECT_UNION_ERROR);
+        }
+        //虚拟出查询的根节点，兼容处理联合查询和子查询
+        SQL parentSQL = new SQL().select("*").from(sqlObj);
+        SQLTree sqlTree = new SQLTree();
+        sqlTree.setId("0");
+        sqlTree.setParams(new Object[]{});
+        sqlTree.setSql(" FROM ");
+        sqlTree.setChilds(new ArrayList<>());
+        //递归组装SQL树
+        buildSQLTree(parentSQL, sqlTree);
+        if (selectField) {
+            // 字段别名由 SELECT 层追加，不能夹在 UNION 分支之间。
+            for (SQLTree child : sqlTree.getChilds()) {
+                child.setAsTable(null);
+            }
+        }
+        //递归SQL树获取真正的sql和参数
+        Pair<String, Object[]> pair = recurSql(sqlTree, new Pair<>("", new Object[]{}));
+        String parentSql = pair.getFirst().trim();
+        //非联合查询sql语句不必保留左右两侧括号
+        if (sqlObj.getSqlPiepline().getSqlNexts().size() <= 1 && parentSql.startsWith("(") && parentSql.endsWith(")")) {
+            parentSql = parentSql.substring(1, parentSql.length() - 1).trim();
+        }
+        pair.setFirst(parentSql);
+        return pair;
     }
 
     /**
@@ -611,50 +629,7 @@ public class SqlMakeTools {
         List<Object> params = new ArrayList<>();
         StringBuilder sql = new StringBuilder();
         if (sqlObj.getSqlType().equals(EntityDao.SQL_SELECT)) {
-            if (CollectionUtils.isEmpty(sqlObj.getSelectFields())) {
-                throw new GyjdbcException("select fields cannot be empty");
-            }
-            if (sqlObj.getSelectFields().contains(null)) {
-                throw new GyjdbcException("select fields cannot contain null");
-            }
-            sql.append(sqlObj.isDistinctSelect() ? "SELECT DISTINCT " : "SELECT ");
-            List<Object> selects = sqlObj.getSelectFields();
-            for (Object obj : selects) {
-                if (obj instanceof ValueReference) {
-                    sql.append("?, ");
-                    params.add(((ValueReference) obj).getValue());
-                } else if (obj instanceof SQL) {
-                    //兼容select字段为一条sql
-                    SQL subquery = (SQL) obj;
-                    Pair<String, Object[]> temp = useSql(subquery, true);
-                    sql.append("(").append(temp.getFirst()).append(")");
-                    if (StringUtils.isNotEmpty(subquery.getAsTable())) {
-                        sql.append(" ").append(subquery.getAsTable());
-                    }
-                    sql.append(", ");
-                    MixUtils.addAll(params, temp.getSecond());
-                } else if (obj instanceof FuncExpr) {
-                    sql.append(((FuncExpr) obj).getSql()).append(", ");
-                } else {
-                    sql.append(obj.toString()).append(", ");
-                }
-            }
-            sql.setLength(sql.length() - 2);
-            // 存在 FROM 来源(表名或 from 子查询)才拼接 FROM,支持 SELECT 1 这类无表查询(MySQL 合法语法)
-            if (StringUtils.isNotEmpty(sqlObj.getTbName()) || CollectionUtils.isNotEmpty(sqlObj.getSubSqls())) {
-                if (sqlTree != null) {
-                    // 记录实际渲染位置和参数数量，避免再次递归渲染 SELECT 子查询。
-                    sqlTree.setFromIndex(sql.length() + 1);
-                    sqlTree.setParamsBeforeFrom(params.size());
-                }
-                sql.append(" FROM ");
-                if (StringUtils.isNotEmpty(sqlObj.getTbName())) {
-                    sql.append(sqlObj.getTbName());
-                }
-                if (StringUtils.isNotEmpty(sqlObj.getAliasName())) {
-                    sql.append(" " + sqlObj.getAliasName());
-                }
-            }
+            appendSelectPart(sql, params, sqlObj, sqlTree);
         } else if (sqlObj.getSqlType().equals(EntityDao.SQL_DELETE)) {
             sql.append("DELETE ");
             if (StringUtils.isNotEmpty(sqlObj.getDeleteAliasName())) {
@@ -712,7 +687,14 @@ public class SqlMakeTools {
             if (CollectionUtils.isNotEmpty(insertFields)) {
                 sql.append("(").append(insertFields.stream().collect(Collectors.joining(","))).append(")");
             }
-            return new Pair<>(sql.toString(), new Object[]{});
+            if (!isInsertSelect(sqlObj)) {
+                // INSERT ... VALUES：VALUES 部分由调用方按批次追加，这里只产出插入头
+                return new Pair<>(sql.toString(), new Object[]{});
+            }
+            // INSERT ... SELECT：SELECT 部分紧接着同一条 SQL 渲染，调用方不必改 sqlType 再拼接，
+            // 也就不会改动入参 SQL 对象（原实现靠 changeSqlType 变通，存在跨线程串台风险）
+            sql.append(" ");
+            appendSelectPart(sql, params, sqlObj, sqlTree);
         } else if (sqlObj.getSqlType().equals(SQL_CREATE)) {
             TableMeta tableMeta = sqlObj.getTableMeta();
             List<ColumnMeta> columns = tableMeta.getColumns();
@@ -854,6 +836,98 @@ public class SqlMakeTools {
             pair.setFirst(pair.getFirst() + " " + sqlObj.getLockClause());
         }
         return new Pair<>(pair.getFirst(), params.toArray());
+    }
+
+    /**
+     * 是否为 INSERT ... SELECT：既没有 values 行、又有 select 字段。
+     * <p>此时 SQL 需要一次性渲染成 {@code INSERT INTO t (..) SELECT .. FROM ..}，
+     * 而不是由调用方临时改 sqlType 再拼两段。</p>
+     *
+     * @param sqlObj sql 对象
+     * @return boolean true 表示 INSERT/REPLACE ... SELECT
+     */
+    private static boolean isInsertSelect(SQL sqlObj) {
+        boolean insertType = SQL_INSERT.equals(sqlObj.getSqlType())
+                || SQL_INSERTIGNORE.equals(sqlObj.getSqlType())
+                || SQL_REPLACE.equals(sqlObj.getSqlType());
+        return insertType
+                && CollectionUtils.isEmpty(sqlObj.getInsertValues())
+                && CollectionUtils.isNotEmpty(sqlObj.getSelectFields());
+    }
+
+    /**
+     * 拼接 SELECT 头（字段列表 + FROM），SELECT 与 INSERT ... SELECT 共用。
+     *
+     * @param sql     sql 拼接器
+     * @param params  参数收集列表
+     * @param sqlObj  sql 对象
+     * @param sqlTree 当前节点，非 null 时记录 FROM 位置供子查询参数重排
+     */
+    private static void appendSelectPart(StringBuilder sql, List<Object> params, SQL sqlObj, SQLTree sqlTree) {
+        if (CollectionUtils.isEmpty(sqlObj.getSelectFields())) {
+            throw new GyjdbcException("select fields cannot be empty");
+        }
+        if (sqlObj.getSelectFields().contains(null)) {
+            throw new GyjdbcException("select fields cannot contain null");
+        }
+        sql.append(sqlObj.isDistinctSelect() ? "SELECT DISTINCT " : "SELECT ");
+        List<Object> selects = sqlObj.getSelectFields();
+        for (Object obj : selects) {
+            if (obj instanceof ValueReference) {
+                sql.append("?, ");
+                params.add(((ValueReference) obj).getValue());
+            } else if (obj instanceof SQL) {
+                //兼容select字段为一条sql
+                SQL subquery = (SQL) obj;
+                Pair<String, Object[]> temp = useSql(subquery, true);
+                sql.append("(").append(temp.getFirst()).append(")");
+                if (StringUtils.isNotEmpty(subquery.getAsTable())) {
+                    sql.append(" ").append(subquery.getAsTable());
+                }
+                sql.append(", ");
+                MixUtils.addAll(params, temp.getSecond());
+            } else if (obj instanceof FuncExpr) {
+                sql.append(((FuncExpr) obj).getSql()).append(", ");
+            } else {
+                sql.append(obj.toString()).append(", ");
+            }
+        }
+        sql.setLength(sql.length() - 2);
+        // 存在 FROM 来源(表名或 from 子查询)才拼接 FROM,支持 SELECT 1 这类无表查询(MySQL 合法语法)
+        if (StringUtils.isNotEmpty(sqlObj.getTbName()) || CollectionUtils.isNotEmpty(sqlObj.getSubSqls())) {
+            checkDerivedTableAlias(sqlObj);
+            if (sqlTree != null) {
+                // 记录实际渲染位置和参数数量，避免再次递归渲染 SELECT 子查询。
+                sqlTree.setFromIndex(sql.length() + 1);
+                sqlTree.setParamsBeforeFrom(params.size());
+            }
+            sql.append(" FROM ");
+            if (StringUtils.isNotEmpty(sqlObj.getTbName())) {
+                sql.append(sqlObj.getTbName());
+            }
+            if (StringUtils.isNotEmpty(sqlObj.getAliasName())) {
+                sql.append(" " + sqlObj.getAliasName());
+            }
+        }
+    }
+
+    /**
+     * 校验 FROM 后的派生表（from 子查询）必须带别名。
+     * <p>MySQL 要求每个派生表都有别名（错误 1248），而 H2 容忍缺省，容易在本地测试里漏掉。
+     * 与 {@link Joins.With#as(String)} 对 JOIN 派生表的校验保持一致，在渲染期统一拦截。</p>
+     *
+     * @param sqlObj sql 对象
+     */
+    private static void checkDerivedTableAlias(SQL sqlObj) {
+        if (CollectionUtils.isEmpty(sqlObj.getSubSqls())) {
+            return;
+        }
+        if (StringUtils.isNotEmpty(sqlObj.getAliasName())
+                || StringUtils.isNotEmpty(sqlObj.getFromAsTable())
+                || StringUtils.isNotEmpty(sqlObj.getSubSqls().get(0).getAsTable())) {
+            return;
+        }
+        throw new GyjdbcException(DERIVED_TABLE_ALIAS_ERROR);
     }
 
     /**

@@ -469,18 +469,21 @@ new SQL()
 
 ### Nested Subqueries
 
+Every `from` subquery (derived table) must carry an alias — use `from(sql, "x")`, `.as("x")` or `sql.asTable("x")`. A missing alias throws `GyjdbcException` at render time (MySQL reports 1248 `Every derived table must have its own alias`, while H2 silently accepts it, which is easy to miss in local tests).
+
 ```java
-// complex nest select sql is ok
+// complex nest select sql is ok — alias each derived table via asTable
 new SQL().select("*").from(
         new SQL().select("a.*").from(
                 new SQL().select("b.*").from(
                         new SQL().select("c.*").from(
                                 new SQL().select("d.*").from(
-                                        new SQL().select("e.*").from("nestTable")
-                                ).where("key", "k1")
-                        )
-                ).like("keyLike","Lie").unionAll().select("f.*").from("f").isNotNull("notNull")
-        ).where("condition", "1")
+                                        new SQL().select("e.*").from("nestTable").asTable("e")
+                                ).where("key", "k1").asTable("d")
+                        ).asTable("c")
+                ).like("keyLike","Lie").asTable("b")
+                        .unionAll().select("f.*").from("f").isNotNull("notNull")
+        ).where("condition", "1").asTable("a")
 );
 ```
 
@@ -782,6 +785,20 @@ mvn -Dtest=EntityDaoImplIT test # H2 integration tests only
 ```
 
 ## Important Notes
+
+### like Does Not Escape Wildcards
+
+`like` / `likeR` / `likeL` / `startsWith` / `endsWith` (and their `or*` / `not*` variants) only add the surrounding `%`; `%`, `_` and `\` in the value are **not** escaped. Escape them yourself when you need a literal match (backslash is the escape character under MySQL's default `sql_mode`):
+
+```java
+new Criteria().like("name", "50\\%\\_off");   // bound value: %50\%\_off%
+```
+
+Values are always bound as `?` parameters — this is about LIKE semantics only, not SQL injection.
+
+### INSERT ... SELECT Renders in One Pass
+
+`insertInto(...).select(...).from(...)` is rendered as a single `INSERT INTO t (..) SELECT .. FROM ..`; the builder no longer flips `sqlType` behind the scenes, so the same `SQL` object can be rendered repeatedly and shared across threads. Note that the SELECT part of `INSERT ... SELECT` does not support `union` in the same pipeline — wrap it in a derived table instead: `from(unionSql, "u")`.
 
 ### Data-Source Binding Is Thread-Local
 

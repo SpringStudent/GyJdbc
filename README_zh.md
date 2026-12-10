@@ -469,18 +469,21 @@ new SQL()
 
 ### 嵌套子查询
 
+每个 `from` 子查询（派生表）都必须带别名，用 `from(sql, "x")`、`.as("x")` 或 `sql.asTable("x")` 任一方式标注；缺别名会在渲染期直接抛 `GyjdbcException`（MySQL 会报 1248 `Every derived table must have its own alias`，H2 则静默通过，容易在本地测试里漏掉）。
+
 ```java
-// complex nest select sql is ok 
+// complex nest select sql is ok —— 逐层用 asTable 标注派生表别名
 new SQL().select("*").from(
         new SQL().select("a.*").from(
                 new SQL().select("b.*").from(
                         new SQL().select("c.*").from(
                                 new SQL().select("d.*").from(
-                                        new SQL().select("e.*").from("nestTable")
-                                ).where("key", "k1")
-                        )
-                ).like("keyLike","Lie").unionAll().select("f.*").from("f").isNotNull("notNull")
-        ).where("condition", "1")
+                                        new SQL().select("e.*").from("nestTable").asTable("e")
+                                ).where("key", "k1").asTable("d")
+                        ).asTable("c")
+                ).like("keyLike","Lie").asTable("b")
+                        .unionAll().select("f.*").from("f").isNotNull("notNull")
+        ).where("condition", "1").asTable("a")
 );
 ```
 
@@ -779,6 +782,20 @@ mvn -Dtest=EntityDaoImplIT test # 只跑 H2 集成测试
 ```
 
 ## 重要提示
+
+### like 不转义通配符
+
+`like` / `likeR` / `likeL` / `startsWith` / `endsWith` 及其 `or*` / `not*` 变体只负责补两侧的 `%`，值里的 `%`、`_`、`\` **不会**被转义。需要按字面量匹配时请调用方自行转义（MySQL 默认 `sql_mode` 下反斜杠是转义符）：
+
+```java
+new Criteria().like("name", "50\\%\\_off");   // 绑定值：%50\%\_off%
+```
+
+值始终通过 `?` 绑定，这里只关乎 LIKE 语义，与 SQL 注入无关。
+
+### INSERT ... SELECT 一次渲染，不改入参
+
+`insertInto(...).select(...).from(...)` 由渲染器一次性产出 `INSERT INTO t (..) SELECT .. FROM ..`，不再靠临时改写 `sqlType` 变通，因此同一个 `SQL` 对象可以重复渲染、也可以在多线程间共享。注意 `INSERT ... SELECT` 的 SELECT 部分暂不支持在同一条 pipeline 里 `union`，需要先把 union 包成派生表：`from(unionSql, "u")`。
 
 ### 多数据源绑定是线程隔离的
 

@@ -4058,22 +4058,54 @@ public class CSqlTest {
 
     @Test
     public void fromSubqueryNested5LevelsParamShouldOk() {
+        // 派生表必须带别名（MySQL 要求），这里用 asTable 逐层标注
         SQL sql = new SQL().select("*").from(
                 new SQL().select("a.*").from(
                         new SQL().select("b.*").from(
                                 new SQL().select("c.*").from(
                                         new SQL().select("d.*").from(
-                                                new SQL().select("e.*").from("nestTable")
-                                        ).where("key", "k1")
-                                )
-                        ).like("keyLike", "Lie").unionAll().select("f.*").from("f").isNotNull("notNull")
-                ).where("condition", "1")
+                                                new SQL().select("e.*").from("nestTable").asTable("e")
+                                        ).where("key", "k1").asTable("d")
+                                ).asTable("c")
+                        ).like("keyLike", "Lie").asTable("b")
+                                .unionAll().select("f.*").from("f").isNotNull("notNull")
+                ).where("condition", "1").asTable("a")
         );
         Pair<String, Object[]> pair = SqlMakeTools.useSql(sql);
         assertEquals(
-                "SELECT * FROM(SELECT a.* FROM( (SELECT b.* FROM(SELECT c.* FROM(SELECT d.* FROM(SELECT e.* FROM nestTable)  WHERE key = ?) )  WHERE keyLike LIKE ?) UNION ALL (SELECT f.* FROM f WHERE notNull IS NOT NULL))  WHERE condition = ?)",
+                "SELECT * FROM( (SELECT a.* FROM( (SELECT b.* FROM( (SELECT c.* FROM( (SELECT d.* FROM( (SELECT e.* FROM nestTable) e)  WHERE key = ?) d) ) c)  WHERE keyLike LIKE ?) b UNION ALL (SELECT f.* FROM f WHERE notNull IS NOT NULL))  WHERE condition = ?) a)",
                 pair.getFirst());
         assertArrayEquals(new Object[]{"k1", "%Lie%", "1"}, pair.getSecond());
+    }
+
+    @Test
+    public void fromSubqueryWithoutAliasShouldThrow() {
+        try {
+            SqlMakeTools.useSql(new SQL().select("*").from(new SQL().select("id").from("u")));
+            Assert.fail("expected GyjdbcException for unaliased derived table");
+        } catch (GyjdbcException ex) {
+            Assert.assertTrue(ex.getMessage(), ex.getMessage().contains("must have an alias"));
+        }
+        // 三种补别名方式都应通过
+        SqlMakeTools.useSql(new SQL().select("*").from(new SQL().select("id").from("u"), "u1"));
+        SqlMakeTools.useSql(new SQL().select("*").from(new SQL().select("id").from("u")).as("u2"));
+        SqlMakeTools.useSql(new SQL().select("*").from(new SQL().select("id").from("u").asTable("u3")));
+    }
+
+    @Test
+    public void insertSelectShouldRenderInOnePassWithoutMutatingSql() {
+        SQL sql = new SQL().insertInto("tb_member", "name", "age")
+                .select("name", "age").from("tb_member").where("age", ">", 10);
+
+        Pair<String, Object[]> first = SqlMakeTools.useSql(sql);
+        assertEquals("INSERT INTO tb_member (name,age) SELECT name, age FROM tb_member WHERE age > ?", first.getFirst());
+        assertArrayEquals(new Object[]{10}, first.getSecond());
+
+        // 渲染不能留下副作用：类型与二次渲染结果都应保持不变
+        assertEquals(EntityDao.SQL_INSERT, sql.getSqlType());
+        Pair<String, Object[]> second = SqlMakeTools.useSql(sql);
+        assertEquals(first.getFirst(), second.getFirst());
+        assertArrayEquals(first.getSecond(), second.getSecond());
     }
 
     /**

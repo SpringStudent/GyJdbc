@@ -666,6 +666,238 @@ public class EntityDaoImplIT extends AbstractJdbcIT {
         assertEquals("i1", memberDao.queryOne(200).getName());
     }
 
+    // ---------- 简单用例 ----------
+
+    @Test
+    public void insertWithSqlValuesWithoutColumnList() {
+        // 不写列清单时按建表列序绑定全部 8 列：id,name,createTime,email_addr,age,active,score,updateTime
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto("tb_member")
+                        .values(7, "no-cols", null, "nc@example.com", 33, true, new BigDecimal("1.50"), null));
+        assertEquals(1, inserted);
+
+        MemberEntity found = memberDao.queryOne(7);
+        assertNotNull(found);
+        assertEquals("no-cols", found.getName());
+        assertEquals(Integer.valueOf(33), found.getAge());
+        assertEquals("nc@example.com", found.getEmailAddr());
+        assertNull("未赋值的列应为 null", found.getCreateTime());
+    }
+
+    @Test
+    public void insertWithSqlMultipleValueRows() {
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto(MemberEntity.class, "id", "name", "age")
+                        .values(1, "a", 10)
+                        .values(2, "b", 20)
+                        .values(3, "c", 30));
+        assertEquals(3, inserted);
+        assertEquals(3, memberDao.queryAll().size());
+        assertEquals(Integer.valueOf(30), memberDao.queryOne(3).getAge());
+    }
+
+    @Test
+    public void insertWithSqlValuesWithTypedFields() {
+        LocalDateTime createTime = LocalDateTime.of(2026, 1, 2, 3, 4, 5);
+        // 列名用真实列名 email_addr（实体属性名 emailAddr 不是列名），验证类型绑定：BigDecimal/Boolean/LocalDateTime/null
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto(MemberEntity.class, "id", "name", "age", "score", "active", "createTime", "email_addr")
+                        .values(5, "typed", null, new BigDecimal("12.34"), false, createTime, "t@e.com"));
+        assertEquals(1, inserted);
+
+        MemberEntity found = memberDao.queryOne(5);
+        assertNotNull(found);
+        assertNull(found.getAge());
+        assertEquals(0, new BigDecimal("12.34").compareTo(found.getScore()));
+        assertEquals(Boolean.FALSE, found.getActive());
+        assertEquals(createTime, found.getCreateTime());
+        assertEquals("t@e.com", found.getEmailAddr());
+    }
+
+    @Test
+    public void insertWithSqlEmptyStatementReturnsZero() {
+        // 既没有 values 也没有 select：保持原有语义——不执行语句、返回 0，而不是拼出半条 SQL 让数据库报错
+        int inserted = memberDao.insertWithSql(new SQL().insertInto(MemberEntity.class, "id", "name"));
+        assertEquals(0, inserted);
+        assertEquals(0, memberDao.queryAll().size());
+    }
+
+    @Test
+    public void insertWithSqlValuesParamLengthMismatchThrows() {
+        try {
+            // 第二行只有 2 个值，与首行的 3 列不一致
+            memberDao.insertWithSql(
+                    new SQL().insertInto(MemberEntity.class, "id", "name", "age")
+                            .values(1, "x", 10)
+                            .values(2, "y"));
+            Assert.fail("多行 values 的列数不一致时应抛 GyjdbcException");
+        } catch (GyjdbcException ex) {
+            assertEquals("Param length not match", ex.getMessage());
+        }
+        assertEquals(0, memberDao.queryAll().size());
+    }
+
+    // ---------- 复杂用例：INSERT ... SELECT ----------
+
+    @Test
+    public void insertWithSqlSelectFromDerivedTableWithParams() {
+        memberDao.save(newMember(1, "a", 10));
+        memberDao.save(newMember(2, "b", 20));
+        memberDao.save(newMember(3, "c", 3));
+
+        // 派生表（UNION）作为数据源，派生表必须带别名；参数按「分支1 → 分支2」顺序绑定
+        SQL source = new SQL().select("name", "age").from(MemberEntity.class).where("age", ">", 10)
+                .unionAll().select("name", "age").from(MemberEntity.class).where("age", "<", 5);
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto(MemberEntity.class, "name", "age")
+                        .select("name", "age").from(source).as("s"));
+        assertEquals(2, inserted);
+        assertEquals(5, memberDao.queryAll().size());
+    }
+
+    @Test
+    public void insertWithSqlSelectWithSelectValueParamOrdering() {
+        memberDao.save(newMember(1, "a", 10));
+        memberDao.save(newMember(2, "b", 20));
+
+        // SELECT 列表里的值参数必须排在 FROM 子查询参数之前，否则参数会错位
+        SQL source = new SQL().select("age").from(MemberEntity.class).where("age", ">", 10);
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto(MemberEntity.class, "name", "age")
+                        .select(ValueReference.newValueRef("tag"), "age")
+                        .from(source).as("s"));
+        assertEquals(1, inserted);
+
+        MemberEntity tagged = memberDao.queryOne(
+                Criteria.newCriteria().where("name", "tag"));
+        assertNotNull(tagged);
+        assertEquals(Integer.valueOf(20), tagged.getAge());
+    }
+
+    @Test
+    public void insertWithSqlSelectWithJoinAndWhere() {
+        memberDao.save(newMember(1, "m1", 30));
+        memberDao.save(newMember(2, "m2", 40));
+        orderDao.save(newOrder(1, 1, "NO-1", "10.00", "PAID"));
+        orderDao.save(newOrder(2, 2, "NO-2", "20.00", "NEW"));
+
+        // JOIN 子句要落在 FROM 之后、WHERE 之前
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto(MemberEntity.class, "name", "age")
+                        .select("m.name", "o.memberId")
+                        .from(MemberEntity.class, "m")
+                        .innerJoin(OrderEntity.class, "o", on -> on.on("o.memberId", "m.id"))
+                        .where("o.status", "PAID"));
+        assertEquals(1, inserted);
+        assertEquals(3, memberDao.queryAll().size());
+    }
+
+    @Test
+    public void insertWithSqlSelectWithGroupByAggregate() {
+        orderDao.save(newOrder(1, 1, "A", "1.00", "PAID"));
+        orderDao.save(newOrder(2, 1, "B", "2.00", "PAID"));
+        orderDao.save(newOrder(3, 2, "C", "3.00", "NEW"));
+
+        // 聚合 + 分组：把每种状态的数量写入 age，验证 GROUP BY / HAVING 位置正确
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto(MemberEntity.class, "name", "age")
+                        .select("status", FuncBuilder.count())
+                        .from(OrderEntity.class)
+                        .groupBy("status"));
+        assertEquals(2, inserted);
+
+        List<MemberEntity> rows = memberDao.queryWithCriteria(Criteria.newCriteria().orderBy(Sort.asc("name")));
+        assertEquals(2, rows.size());
+        assertEquals("NEW", rows.get(0).getName());
+        assertEquals(Integer.valueOf(1), rows.get(0).getAge());
+        assertEquals("PAID", rows.get(1).getName());
+        assertEquals(Integer.valueOf(2), rows.get(1).getAge());
+    }
+
+    @Test
+    public void insertWithSqlSelectWithOrderByAndLimit() {
+        memberDao.save(newMember(1, "a", 10));
+        memberDao.save(newMember(2, "b", 20));
+        memberDao.save(newMember(3, "c", 30));
+
+        // ORDER BY + LIMIT 的参数要排在 WHERE 参数之后
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertInto(MemberEntity.class, "name", "age")
+                        .select("name", "age")
+                        .from(MemberEntity.class)
+                        .where("age", ">", 0)
+                        .orderBy(Sort.desc("age"))
+                        .limit(1));
+        assertEquals(1, inserted);
+        assertEquals(4, memberDao.queryAll().size());
+        assertEquals(2, memberDao.queryWithCriteria(Criteria.newCriteria().where("age", 30)).size());
+    }
+
+    @Test
+    public void insertWithSqlSelectRepeatedRenderIsSideEffectFree() {
+        memberDao.save(newMember(1, "orig", 20));
+
+        // 插入的行 name 固定为 copy，不会命中 name = 'orig'，因此每次调用稳定插入 1 行
+        SQL sql = new SQL().insertInto(MemberEntity.class, "name", "age")
+                .select(ValueReference.newValueRef("copy"), "age")
+                .from(MemberEntity.class)
+                .where("name", "orig");
+
+        assertEquals(1, memberDao.insertWithSql(sql));
+        // 渲染不修改入参 SQL 对象：类型与二次渲染结果都应保持不变
+        assertEquals(EntityDao.SQL_INSERT, sql.getSqlType());
+        assertEquals(1, memberDao.insertWithSql(sql));
+        assertEquals(3, memberDao.queryAll().size());
+        assertEquals(2, memberDao.queryWithCriteria(Criteria.newCriteria().where("name", "copy")).size());
+    }
+
+    @Test
+    public void insertWithSqlInsertIgnoreSelectSkipsDuplicates() {
+        memberDao.save(newMember(1, "keep", 10));
+        orderDao.save(newOrder(1, 1, "NO-1", "1.00", "PAID"));
+        orderDao.save(newOrder(2, 1, "NO-2", "1.00", "PAID"));
+
+        // 目标表已有 id=1：INSERT IGNORE ... SELECT 只跳过冲突行，其余照常插入
+        int inserted = memberDao.insertWithSql(
+                new SQL().insertIgnoreInto(MemberEntity.class, "id", "name")
+                        .select("id", "orderNo").from(OrderEntity.class));
+        assertEquals(1, inserted);
+        assertEquals(2, memberDao.queryAll().size());
+        assertEquals("keep", memberDao.queryOne(1).getName());
+        assertEquals("NO-2", memberDao.queryOne(2).getName());
+    }
+
+    @Test
+    public void insertWithSqlSelectWithoutAliasThrows() {
+        // from 子查询缺别名：渲染期就该报错，而不是把非法 SQL 丢给数据库
+        try {
+            memberDao.insertWithSql(
+                    new SQL().insertInto(MemberEntity.class, "name", "age")
+                            .select("name", "age")
+                            .from(new SQL().select("name", "age").from(MemberEntity.class)));
+            Assert.fail("派生表缺少别名时应抛 GyjdbcException");
+        } catch (GyjdbcException ex) {
+            assertTrue(ex.getMessage(), ex.getMessage().contains("must have an alias"));
+        }
+        assertEquals(0, memberDao.queryAll().size());
+    }
+
+    @Test
+    public void insertWithSqlSelectWithUnionInPipelineThrows() {
+        // INSERT ... SELECT 的 SELECT 部分不支持同一条 pipeline 里的 union：给出可操作的异常，而不是拼出非法 SQL
+        // 注意 unionAll() 返回的是 UNION 分支对象，插入头要单独持有引用
+        SQL head = new SQL().insertInto(MemberEntity.class, "name", "age")
+                .select("name", "age").from(MemberEntity.class).where("age", ">", 10);
+        head.unionAll().select("name", "age").from(OrderEntity.class);
+        try {
+            memberDao.insertWithSql(head);
+            Assert.fail("INSERT ... SELECT 带 UNION 应抛 GyjdbcException");
+        } catch (GyjdbcException ex) {
+            assertTrue(ex.getMessage(), ex.getMessage().contains("UNION"));
+        }
+        assertEquals(0, memberDao.queryAll().size());
+    }
+
     @Test(expected = GyjdbcException.class)
     public void resultPageQueryNullPageThrows() {
         // page 为 null 时应抛出明确异常，而非 NPE
