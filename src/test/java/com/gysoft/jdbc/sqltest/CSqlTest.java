@@ -4205,6 +4205,23 @@ public class CSqlTest {
     }
 
     @Test
+    public void insertWithValuesAndSelectShouldThrow() {
+        // values(...) 与 select(...) 互斥：数据来源不明确。
+        // 旧实现按 values 处理、SELECT 被静默丢弃，现在在渲染入口直接抛错
+        try {
+            SqlMakeTools.useSql(new SQL().insertInto("tb_member", "name", "age")
+                    .values(1, "x", 20)
+                    .select("name", "age")
+                    .from("tb_member")
+                    .where("age", ">", 10));
+            fail("values 与 select 同时出现时应抛 GyjdbcException");
+        } catch (GyjdbcException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("values"));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("select"));
+        }
+    }
+
+    @Test
     public void insertSelectShouldRenderInOnePassWithoutMutatingSql() {
         SQL sql = new SQL().insertInto("tb_member", "name", "age")
                 .select("name", "age").from("tb_member").where("age", ">", 10);
@@ -4233,6 +4250,26 @@ public class CSqlTest {
                         + " UNION ALL (SELECT orderNo, memberId FROM tb_order)",
                 pair.getFirst());
         assertArrayEquals(new Object[]{10}, pair.getSecond());
+    }
+
+    /**
+     * 说明性用例：渲染不是只读的。
+     * <p>{@code from(SQL)} 会把 pipeline 上每个节点的 UNION 类型回写到 SQL 对象自身的
+     * {@code unionType} 字段——因为 {@link SQLTree} 只认 {@code SQL.getUnionType()}。
+     * 这里固定的是当前实现行为（副作用），不是期望契约；若以后改为渲染无副作用，应把断言改成 null。</p>
+     */
+    @Test
+    public void renderWritesUnionTypeBackToSourceSqlObject() {
+        SQL source = new SQL().select("a").from("t1").where("k", 1);
+        SQL branch = source.unionAll().select("b").from("t2").where("k", 2);
+        assertNull("渲染前源 SQL 的 unionType 为空", source.getUnionType());
+        assertNull("渲染前 UNION 分支的 unionType 也为空", branch.getUnionType());
+
+        SqlMakeTools.useSql(new SQL().select("*").from(source));
+
+        // useSql 之后：头节点被写成隐式逗号连接，分支被写成 UNION ALL
+        assertEquals(",", source.getUnionType());
+        assertEquals("UNION ALL", branch.getUnionType());
     }
 
     @Test
@@ -6111,5 +6148,28 @@ public class CSqlTest {
         assertSqlAndParams(sql,
                 "SELECT * FROM tb_employee WHERE (dept_id,job) in(SELECT dept_id, job FROM tb_dept_manager WHERE level = ?)",
                 new Object[]{1});
+    }
+
+    @Test
+    public void insertSelectComplexSql(){
+        SQL inner = new SQL()
+                .select("*").from("leaf_table")
+                .where("leaf_id", "leaf")
+                .asTable("l");
+        SQL middle = new SQL()
+                .select(ValueReference.newValueRef("middle-select"), "l.id")
+                .from(inner)
+                .where("middle_id", "middle")
+                .asTable("m");
+        SQL sql = new SQL()
+                .select(ValueReference.newValueRef("outer-select"), "m.id")
+                .from(middle)
+                .where("outer_id", "outer");
+        SQL insSql = new SQL().insertInto("tt","a,b,c").select(ValueReference.newValueRef("outer-select"), "m.id")
+                .from(middle).leftJoin("sss",d->d.on("sss.dds","outer_id"))
+                .where("outer_id", "outer");
+        Pair<String, Object[]> pair = SqlMakeTools.useSql(insSql);
+        System.out.println(pair.getFirst());
+        System.out.println(pair.getSecond());
     }
 }

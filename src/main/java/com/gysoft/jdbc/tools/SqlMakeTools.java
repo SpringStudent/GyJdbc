@@ -540,6 +540,14 @@ public class SqlMakeTools {
     }
 
     private static Pair<String, Object[]> useSql(SQL sqlObj, boolean selectField) {
+        // values(...) 与 select(...) 互斥：两者同时存在时插入数据来源不明确，
+        // 旧实现按 values 处理并静默丢弃 SELECT，这里在渲染入口 fail fast。
+        if (isInsertHeadSql(sqlObj)
+                && CollectionUtils.isNotEmpty(sqlObj.getInsertValues())
+                && CollectionUtils.isNotEmpty(sqlObj.getSelectFields())) {
+            throw new GyjdbcException("insert values and select cannot be used together; "
+                    + "use either values(...) or select(...).from(...)");
+        }
         //只有查询语句（含 INSERT ... SELECT 的 SELECT 部分）才需要虚拟查询树，其他场景不需要
         if (!SQL_SELECT.equals(sqlObj.getSqlType()) && !isInsertSelect(sqlObj)) {
             return doSql(sqlObj);
